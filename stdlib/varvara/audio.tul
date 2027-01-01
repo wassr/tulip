@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers for the Varvara Audio0..Audio3 devices.
+
+import "sys.tul" as sys
+
+pub const PITCH_NO_LOOP: u8 = 0x80
+
+// Compute the base device port (0x30, 0x40, 0x50, or 0x60) for channel 0..3.
+pub inline proc channel_base(ch: u8 -> base: u8) {
+    0x03u8 and 0x40u8 sft 0x30u8 add
+}
+
+// Pack left and right 4-bit channel volumes into a single Audio.volume byte.
+pub inline proc pack_volume(left: u8, right: u8 -> vol: u8) {
+    0x0Fu8 and swp 0x40u8 sft ora
+}
+
+// Pack four 4-bit ADSR values (attack, decay, sustain, release) into a word.
+pub proc pack_adsr(a: u8, d: u8, s: u8, r: u8 -> adsr: u16) {
+    0x0Fu8 and swp 0x40u8 sft ora // ( a d sr )
+    sth
+    0x0Fu8 and swp 0x40u8 sft ora // ( ad )
+    sth.r
+}
+
+pub proc set_vector(ch: u8, addr: u16 ->) {
+    rot call channel_base deo.2
+}
+
+pub proc position(ch: u8 -> pos: u16) {
+    call channel_base 0x02u8 add dei.2
+}
+
+pub proc output(ch: u8 -> lvl: u8) {
+    call channel_base 0x04u8 add dei
+}
+
+pub proc set_adsr(ch: u8, adsr: u16 ->) {
+    rot call channel_base 0x08u8 add deo.2
+}
+
+pub proc set_sample(ch: u8, addr: u16, len: u16 ->) {
+    swp.2
+    sth.2 sth.2
+    call channel_base
+    sth.2r ovr 0x0Au8 add deo.2
+    sth.2r swp 0x0Cu8 add deo.2
+}
+
+pub proc set_volume(ch: u8, vol: u8 ->) {
+    swp call channel_base 0x0Eu8 add deo
+}
+
+// Trigger playback on channel 0..3. Combine pitch with PITCH_NO_LOOP to play once.
+pub proc play(ch: u8, pitch: u8 ->) {
+    swp call channel_base 0x0Fu8 add deo
+}
+
+pub proc stop(ch: u8 ->) {
+    0x00u8 call set_volume
+}
+
+when TEST_STDLIB_VARVARA_AUDIO {
+    proc fail(code: u8 ->) {
+        call sys::exit
+    }
+
+    vector reset {
+        0u8 call channel_base 0x30u8 neq if {
+            1u8 call fail
+        }
+        1u8 call channel_base 0x40u8 neq if {
+            2u8 call fail
+        }
+        2u8 call channel_base 0x50u8 neq if {
+            3u8 call fail
+        }
+        3u8 call channel_base 0x60u8 neq if {
+            4u8 call fail
+        }
+        4u8 call channel_base 0x30u8 neq if {
+            5u8 call fail
+        }
+
+        0x0Au8 0x05u8 call pack_volume 0xA5u8 neq if {
+            6u8 call fail
+        }
+        0x1Fu8 0x2Eu8 call pack_volume 0xFEu8 neq if {
+            7u8 call fail
+        }
+
+        1u8 2u8 3u8 4u8 call pack_adsr 0x1234u16 neq.2 if {
+            8u8 call fail
+        }
+        0x0Au8 0x0Bu8 0x0Cu8 0x0Du8 call pack_adsr 0xABCDu16 neq.2 if {
+            9u8 call fail
+        }
+
+        'O' @out(sys::Console.write)
+        'K' @out(sys::Console.write)
+        '\n' @out(sys::Console.write)
+        call sys::halt
+    }
+}

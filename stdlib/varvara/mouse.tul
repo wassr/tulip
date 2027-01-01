@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers and button masks for the Varvara Mouse device.
+
+import "sys.tul" as sys
+
+pub enum Button: u8 {
+    None = 0x00,
+    Left = 0x01,
+    Middle = 0x02,
+    Right = 0x04,
+}
+
+pub inline proc set_vector(addr: u16 ->) {
+    @out(sys::Mouse.vector)
+}
+
+pub inline proc x(-> x: u16) {
+    @in(sys::Mouse.x)
+}
+
+pub inline proc y(-> y: u16) {
+    @in(sys::Mouse.y)
+}
+
+pub inline proc pos(-> x: u16, y: u16) {
+    @in(sys::Mouse.x)
+    @in(sys::Mouse.y)
+}
+
+pub inline proc state(-> mask: u8) {
+    @in(sys::Mouse.state)
+}
+
+pub inline proc scroll_x(-> dx: u16) {
+    @in(sys::Mouse.scrollx)
+}
+
+pub inline proc scroll_y(-> dy: u16) {
+    @in(sys::Mouse.scrolly)
+}
+
+// Return non-zero if any button in mask is currently pressed.
+pub inline proc pressed(mask: u8 -> down: u8) {
+    @in(sys::Mouse.state) and
+}

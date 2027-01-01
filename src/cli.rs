@@ -44,7 +44,7 @@ pub enum Command {
 /// Options shared between `asm` and `check`.
 #[derive(Debug, Clone, Args)]
 pub struct CommonArgs {
-    /// Add a module search directory (checked after the importing file's directory).
+    /// Add a module search directory (checked after the importing file's directory, before `TULIP_PATH`).
     #[arg(short = 'i', long = "include", value_name = "DIR")]
     pub include_dirs: Vec<PathBuf>,
 

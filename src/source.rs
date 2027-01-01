@@ -3,6 +3,7 @@
 //! Source file storage, `ariadne::Cache` integration, and import path resolution.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -117,6 +118,31 @@ impl SourceMap {
     }
 }
 
+/// Name of the environment variable listing extra module search directories.
+pub const INCLUDE_PATH_ENV: &str = "TULIP_PATH";
+
+/// Parse a platform-delimited module search path (`:` on Unix, `;` on Windows),
+/// ignoring empty entries.
+pub fn parse_include_path(value: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(value)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect()
+}
+
+/// Read additional module search directories from `TULIP_PATH`.
+pub fn env_include_dirs() -> Vec<PathBuf> {
+    std::env::var_os(INCLUDE_PATH_ENV)
+        .map(|v| parse_include_path(&v))
+        .unwrap_or_default()
+}
+
+/// Combine CLI `-i`/`--include` directories with `TULIP_PATH` (CLI takes precedence).
+pub fn effective_include_dirs(cli_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = cli_dirs.to_vec();
+    dirs.extend(env_include_dirs());
+    dirs
+}
+
 fn compact_display_name(requested: &Path, canonical: &Path) -> String {
     if let Ok(cwd) = std::env::current_dir()
         && let Ok(rel) = canonical.strip_prefix(&cwd)
@@ -140,5 +166,60 @@ impl Cache<FileId> for SourceMap {
         self.files
             .get(id.0 as usize)
             .map(|f| f.display_name.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_include_path_splits_and_skips_empty() {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let raw = format!("{sep}alpha{sep}{sep}beta{sep}");
+        let parsed = parse_include_path(OsStr::new(&raw));
+        assert_eq!(parsed, vec![PathBuf::from("alpha"), PathBuf::from("beta")]);
+    }
+
+    #[test]
+    fn resolve_import_checks_relative_then_include_order() {
+        let base = std::env::temp_dir().join(format!("tulip_src_test_{}", std::process::id()));
+        let rel_dir = base.join("rel");
+        let inc1 = base.join("inc1");
+        let inc2 = base.join("inc2");
+        fs::create_dir_all(&rel_dir).unwrap();
+        fs::create_dir_all(&inc1).unwrap();
+        fs::create_dir_all(&inc2).unwrap();
+
+        let main_file = rel_dir.join("main.tul");
+        let local_mod = rel_dir.join("local.tul");
+        let first_mod = inc1.join("shared.tul");
+        let second_mod = inc2.join("shared.tul");
+        let fallback_mod = inc2.join("fallback.tul");
+        fs::write(&main_file, "").unwrap();
+        fs::write(&local_mod, "").unwrap();
+        fs::write(&first_mod, "").unwrap();
+        fs::write(&second_mod, "").unwrap();
+        fs::write(&fallback_mod, "").unwrap();
+
+        let mut map = SourceMap::new();
+        let id = map.add_virtual(main_file.display().to_string(), "");
+        let dirs = vec![inc1.clone(), inc2.clone()];
+
+        assert_eq!(
+            map.resolve_import(id, "local.tul", &dirs),
+            Some(local_mod)
+        );
+        assert_eq!(
+            map.resolve_import(id, "shared.tul", &dirs),
+            Some(first_mod)
+        );
+        assert_eq!(
+            map.resolve_import(id, "fallback.tul", &dirs),
+            Some(fallback_mod)
+        );
+        assert_eq!(map.resolve_import(id, "missing.tul", &dirs), None);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

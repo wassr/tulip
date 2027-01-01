@@ -110,7 +110,7 @@ for file in "$ROOT"/tests/fixtures/neg/*.tul; do
 done
 
 echo "== Stdlib & examples =="
-for lib in hash2d trig8 math memory random int32 fix88 string numfmt ulz rle arena varvara/sys varvara/console varvara/file varvara/screen; do
+for lib in hash2d trig8 math memory random int32 fix88 string numfmt ulz rle arena varvara/sys varvara/audio varvara/console varvara/controller varvara/datetime varvara/file varvara/mouse varvara/screen; do
     if "$TULIP" check "$ROOT/stdlib/$lib.tul" -i "$ROOT/stdlib" --color never 2>"$TMP/stdlib_$(basename "$lib").err"; then
         echo "PASS [check] stdlib/$lib.tul"
         pass=$((pass + 1))
@@ -121,26 +121,43 @@ for lib in hash2d trig8 math memory random int32 fix88 string numfmt ulz rle are
     fi
 done
 
-if "$TULIP" asm "$ROOT/stdlib/varvara/console.tul" -i "$ROOT/stdlib" -d TEST_STDLIB_VARVARA_CONSOLE --dce --opt-epilogue -o "$TMP/stdlib_vcon.rom" --color never 2>"$TMP/st_vcon.err"; then
-    if [[ "$has_uxn2" -eq 1 ]]; then
-        actual="$(uxn2 "$TMP/stdlib_vcon.rom")"
-        expected="hi:ok 42 beef 10100101"
-        if [[ "$actual" == "$expected" ]]; then
-            echo "PASS [stdlib-test] varvara/console"
-            pass=$((pass + 1))
-        else
-            echo "FAIL [stdlib-test] varvara/console (expected '$expected', got '$actual')"
-            fail=$((fail + 1))
-        fi
-    else
-        echo "PASS [stdlib-test] varvara/console (assembled)"
-        pass=$((pass + 1))
-    fi
+# Verify TULIP_PATH module discovery without -i.
+if TULIP_PATH="$ROOT/stdlib" "$TULIP" check "$ROOT/examples/hello.tul" --color never 2>"$TMP/tulip_path.err"; then
+    echo "PASS [env] TULIP_PATH resolves stdlib imports"
+    pass=$((pass + 1))
 else
-    echo "FAIL [stdlib-test] varvara/console (assembly failed)"
-    cat "$TMP/st_vcon.err"
+    echo "FAIL [env] TULIP_PATH did not resolve stdlib imports"
+    cat "$TMP/tulip_path.err"
     fail=$((fail + 1))
 fi
+
+for ventry in "varvara/console:TEST_STDLIB_VARVARA_CONSOLE:hi:ok 42 beef 10100101" "varvara/file:TEST_STDLIB_VARVARA_FILE:OK" "varvara/datetime:TEST_STDLIB_VARVARA_DATETIME:OK" "varvara/audio:TEST_STDLIB_VARVARA_AUDIO:OK"; do
+    vlib="${ventry%%:*}"
+    rest="${ventry#*:}"
+    vflag="${rest%%:*}"
+    vexp="${rest#*:}"
+    vbase="$(basename "$vlib")"
+    vrom="$TMP/stdlib_v_${vbase}.rom"
+    if "$TULIP" asm "$ROOT/stdlib/$vlib.tul" -i "$ROOT/stdlib" -d "$vflag" --dce --opt-epilogue -o "$vrom" --color never 2>"$TMP/st_v_${vbase}.err"; then
+        if [[ "$has_uxn2" -eq 1 ]]; then
+            actual="$(cd "$TMP" && uxn2 "$vrom")"
+            if [[ "$actual" == "$vexp" ]]; then
+                echo "PASS [stdlib-test] $vlib"
+                pass=$((pass + 1))
+            else
+                echo "FAIL [stdlib-test] $vlib (expected '$vexp', got '$actual')"
+                fail=$((fail + 1))
+            fi
+        else
+            echo "PASS [stdlib-test] $vlib (assembled)"
+            pass=$((pass + 1))
+        fi
+    else
+        echo "FAIL [stdlib-test] $vlib (assembly failed)"
+        cat "$TMP/st_v_${vbase}.err"
+        fail=$((fail + 1))
+    fi
+done
 
 for entry in hash2d:HASH2D trig8:TRIG8 math:MATH memory:MEMORY random:RANDOM int32:INT32 fix88:FIX88 string:STRING numfmt:NUMFMT ulz:ULZ rle:RLE arena:ARENA; do
     lib="${entry%%:*}"

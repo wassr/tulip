@@ -12,7 +12,7 @@ use crate::emit::{self, EmitOutput};
 use crate::layout;
 use crate::lower;
 use crate::pass1::{self, Pass1Options};
-use crate::source::SourceMap;
+use crate::source::{self, SourceMap};
 
 /// Full assembly result returned by [`assemble_file`] for CLI and tests.
 pub struct AssemblyResult {
@@ -36,9 +36,10 @@ pub fn assemble_file(args: &AsmArgs) -> AssemblyResult {
     let mut sources = SourceMap::new();
     let mut diags = DiagnosticBag::new(policy);
 
+    let include_dirs = source::effective_include_dirs(&args.common.include_dirs);
     let opts = Pass1Options {
         root_path: &args.input,
-        include_dirs: &args.common.include_dirs,
+        include_dirs: &include_dirs,
         defines: &args.common.defines,
         require_reset: true,
         verbose: args.common.verbose && !args.common.quiet,
@@ -219,9 +220,10 @@ pub fn run_check(args: &CheckArgs, color: bool) -> bool {
 
     let mut sources = SourceMap::new();
     let mut diags = DiagnosticBag::new(policy);
+    let include_dirs = source::effective_include_dirs(&args.common.include_dirs);
     let opts = Pass1Options {
         root_path: &args.input,
-        include_dirs: &args.common.include_dirs,
+        include_dirs: &include_dirs,
         defines: &args.common.defines,
         require_reset: false,
         verbose: args.common.verbose && !args.common.quiet,

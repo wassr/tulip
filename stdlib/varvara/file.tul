@@ -51,3 +51,77 @@ pub proc delete(path: u16 -> ok: u16) {
     0x01u8 @out(sys::File0.delete)
     @in(sys::File0.success)
 }
+
+when TEST_STDLIB_VARVARA_FILE {
+    rom {
+        path: [u8; _] = "tulip_file_test.tmp\0"
+        part1: [u8; _] = "abc"
+        part2: [u8; _] = "de"
+        expected: [u8; _] = "abcde"
+    }
+
+    bss {
+        buf: [u8; 8]
+        stat_buf: [u8; 32]
+    }
+
+    proc fail(code: u8 ->) {
+        call sys::exit
+    }
+
+    vector reset {
+        // Write "abc"
+        @addr(path) @addr(part1) 3u16 call write
+        3u16 neq.2 if {
+            1u8 call fail
+        }
+
+        // Append "de"
+        @addr(path) @addr(part2) 2u16 call append
+        2u16 neq.2 if {
+            2u8 call fail
+        }
+
+        // Stat file
+        @addr(path) @addr(stat_buf) 32u16 call stat
+        ora unless {
+            3u8 call fail
+        }
+
+        // Read back 5 bytes
+        @addr(path) @addr(buf) 8u16 call read
+        5u16 neq.2 if {
+            4u8 call fail
+        }
+
+        // Compare contents with "abcde"
+        0u16
+        loop {
+            dup.2 5u16 equ.2 if { break }
+            dup.2 @addr(buf) add.2 lda
+            ovr.2 @addr(expected) add.2 lda
+            neq if {
+                5u8 call fail
+            }
+            inc.2
+        }
+        pop.2
+
+        // Delete file
+        @addr(path) call delete
+        ora unless {
+            6u8 call fail
+        }
+
+        // Verify file is gone (read returns 0)
+        @addr(path) @addr(buf) 8u16 call read
+        ora if {
+            7u8 call fail
+        }
+
+        'O' @out(sys::Console.write)
+        'K' @out(sys::Console.write)
+        '\n' @out(sys::Console.write)
+        call sys::halt
+    }
+}

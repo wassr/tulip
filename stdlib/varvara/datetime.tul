@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers for the Varvara Datetime device.
+
+import "sys.tul" as sys
+
+pub struct DateTime {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    dotw: u8,
+    doty: u16,
+    isdst: u8,
+}
+
+pub inline proc year(-> y: u16) {
+    @in(sys::Datetime.year)
+}
+
+// Month in range 0..11 (January is 0).
+pub inline proc month(-> m: u8) {
+    @in(sys::Datetime.month)
+}
+
+// Day of month in range 1..31.
+pub inline proc day(-> d: u8) {
+    @in(sys::Datetime.day)
+}
+
+pub inline proc hour(-> h: u8) {
+    @in(sys::Datetime.hour)
+}
+
+pub inline proc minute(-> m: u8) {
+    @in(sys::Datetime.minute)
+}
+
+pub inline proc second(-> s: u8) {
+    @in(sys::Datetime.second)
+}
+
+// Day of week in range 0..6 (Sunday is 0).
+pub inline proc weekday(-> d: u8) {
+    @in(sys::Datetime.dotw)
+}
+
+// Day of year in range 0..365.
+pub inline proc yearday(-> d: u16) {
+    @in(sys::Datetime.doty)
+}
+
+pub inline proc is_dst(-> dst: u8) {
+    @in(sys::Datetime.isdst)
+}
+
+// Read the current date and time into a DateTime struct at dst.
+pub proc read(dst: u16 ->) {
+    sth.2
+    @in(sys::Datetime.year) sth.2kr sta.2
+    @in(sys::Datetime.month) sth.2kr (@offsetof(DateTime, month) as u16) add.2 sta
+    @in(sys::Datetime.day) sth.2kr (@offsetof(DateTime, day) as u16) add.2 sta
+    @in(sys::Datetime.hour) sth.2kr (@offsetof(DateTime, hour) as u16) add.2 sta
+    @in(sys::Datetime.minute) sth.2kr (@offsetof(DateTime, minute) as u16) add.2 sta
+    @in(sys::Datetime.second) sth.2kr (@offsetof(DateTime, second) as u16) add.2 sta
+    @in(sys::Datetime.dotw) sth.2kr (@offsetof(DateTime, dotw) as u16) add.2 sta
+    @in(sys::Datetime.doty) sth.2kr (@offsetof(DateTime, doty) as u16) add.2 sta.2
+    @in(sys::Datetime.isdst) sth.2r (@offsetof(DateTime, isdst) as u16) add.2 sta
+}
+
+when TEST_STDLIB_VARVARA_DATETIME {
+    bss {
+        dt: DateTime
+    }
+
+    proc fail(code: u8 ->) {
+        call sys::exit
+    }
+
+    vector reset {
+        call month 12u8 lth unless {
+            1u8 call fail
+        }
+        call day
+        dup 1u8 lth if {
+            2u8 call fail
+        }
+        31u8 gth if {
+            3u8 call fail
+        }
+        call hour 24u8 lth unless {
+            4u8 call fail
+        }
+        call minute 60u8 lth unless {
+            5u8 call fail
+        }
+        call second 60u8 lth unless {
+            6u8 call fail
+        }
+        call weekday 7u8 lth unless {
+            7u8 call fail
+        }
+        call yearday 366u16 lth.2 unless {
+            8u8 call fail
+        }
+
+        @addr(dt) call read
+        @load(dt.year) call year neq.2 if {
+            9u8 call fail
+        }
+        @load(dt.month) 12u8 lth unless {
+            10u8 call fail
+        }
+        @load(dt.day)
+        dup 1u8 lth if {
+            11u8 call fail
+        }
+        31u8 gth if {
+            12u8 call fail
+        }
+
+        'O' @out(sys::Console.write)
+        'K' @out(sys::Console.write)
+        '\n' @out(sys::Console.write)
+        call sys::halt
+    }
+}

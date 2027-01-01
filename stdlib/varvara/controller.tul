@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers and button masks for the Varvara Controller device.
+
+import "sys.tul" as sys
+
+pub enum Button: u8 {
+    Ctrl = 0x01,
+    Alt = 0x02,
+    Shift = 0x04,
+    Home = 0x08,
+    Up = 0x10,
+    Down = 0x20,
+    Left = 0x40,
+    Right = 0x80,
+}
+
+pub inline proc set_vector(addr: u16 ->) {
+    @out(sys::Controller.vector)
+}
+
+pub inline proc buttons(-> mask: u8) {
+    @in(sys::Controller.button)
+}
+
+pub inline proc key(-> ch: u8) {
+    @in(sys::Controller.key)
+}
+
+// Return non-zero if any button in mask is currently pressed.
+pub inline proc pressed(mask: u8 -> down: u8) {
+    @in(sys::Controller.button) and
+}

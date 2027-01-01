@@ -41,7 +41,8 @@ Subcommand aliases:
 
 Common flags for `asm` and `check`:
 
-- `-i, --include DIR` -- add a module search directory (repeatable)
+- `-i, --include DIR` -- add a module search directory (repeatable; checked
+  after the importing file's directory and before `TULIP_PATH`)
 - `-d, --define NAME[=VALUE]` -- define a constant for `when` blocks
 - `-w, --warning RULE` -- comma-separated warning controls
   (`device-overlap`, `no-device-overlap`, `device-size`, `no-device-size`,
@@ -75,12 +76,14 @@ Pure Uxn modules live in `stdlib/`:
 
 Varvara device definitions and wrappers live in `stdlib/varvara/`:
 
-- `sys.tul`, `console.tul`, `file.tul`, `screen.tul`
+- `audio.tul`, `console.tul`, `controller.tul`, `datetime.tul`, `file.tul`,
+  `mouse.tul`, `screen.tul`, `sys.tul`
 
-Pass `-i stdlib` when importing standard library modules from outside
-`stdlib/`. Modules with embedded runtime self-tests guard their `vector reset`
-behind `when TEST_STDLIB_<MODULE>` (for example, `TEST_STDLIB_MATH` or
-`TEST_STDLIB_VARVARA_CONSOLE`):
+Pass `-i stdlib` (or add `stdlib` to `TULIP_PATH`) when importing standard
+library modules from outside `stdlib/`. See [stdlib/README.md](stdlib/README.md)
+for the module reference. Modules with embedded runtime self-tests guard their
+`vector reset` behind `when TEST_STDLIB_<MODULE>` (for example,
+`TEST_STDLIB_MATH` or `TEST_STDLIB_VARVARA_CONSOLE`):
 
 ```sh
 tulip asm stdlib/math.tul -d TEST_STDLIB_MATH -o /tmp/math_test.rom
