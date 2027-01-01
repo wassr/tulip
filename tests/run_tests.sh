@@ -110,14 +110,45 @@ for file in "$ROOT"/tests/fixtures/neg/*.tul; do
 done
 
 echo "== Stdlib & examples =="
-if "$TULIP" check "$ROOT/stdlib/varvara.tul" --color never 2>"$TMP/stdlib.err"; then
-    echo "PASS [check] stdlib/varvara.tul"
-    pass=$((pass + 1))
-else
-    echo "FAIL [check] stdlib/varvara.tul"
-    cat "$TMP/stdlib.err"
-    fail=$((fail + 1))
-fi
+for lib in varvara hash2d trig8 math memory random int32 fix88; do
+    if "$TULIP" check "$ROOT/stdlib/$lib.tul" -i "$ROOT/stdlib" --color never 2>"$TMP/stdlib_$lib.err"; then
+        echo "PASS [check] stdlib/$lib.tul"
+        pass=$((pass + 1))
+    else
+        echo "FAIL [check] stdlib/$lib.tul"
+        cat "$TMP/stdlib_$lib.err"
+        fail=$((fail + 1))
+    fi
+done
+
+for entry in hash2d:HASH2D trig8:TRIG8 math:MATH memory:MEMORY random:RANDOM int32:INT32 fix88:FIX88; do
+    lib="${entry%%:*}"
+    flag="TEST_STDLIB_${entry##*:}"
+    out_rom="$TMP/stdlib_$lib.rom"
+    if "$TULIP" asm "$ROOT/stdlib/$lib.tul" -i "$ROOT/stdlib" -d "$flag" --dce --opt-epilogue -o "$out_rom" --color never 2>"$TMP/st_$lib.err"; then
+        if [[ "$has_uxn2" -eq 1 ]]; then
+            if out="$(uxn2 "$out_rom")"; then
+                if printf '%s\n' "$out" | grep -qx 'FAIL'; then
+                    echo "FAIL [stdlib-test] $lib (FAIL reported)"
+                    fail=$((fail + 1))
+                else
+                    echo "PASS [stdlib-test] $lib"
+                    pass=$((pass + 1))
+                fi
+            else
+                echo "FAIL [stdlib-test] $lib (non-zero uxn2 exit)"
+                fail=$((fail + 1))
+            fi
+        else
+            echo "PASS [stdlib-test] $lib (assembled)"
+            pass=$((pass + 1))
+        fi
+    else
+        echo "FAIL [stdlib-test] $lib (assembly failed)"
+        cat "$TMP/st_$lib.err"
+        fail=$((fail + 1))
+    fi
+done
 
 for ex in hello fizzbuzz entities; do
     out_rom="$TMP/ex_$ex.rom"

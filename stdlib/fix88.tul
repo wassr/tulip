@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Signed 8.8 fixed-point arithmetic.
+// Values are two's-complement u16 words with 8 fractional bits (0x0100 == 1.0).
+// Range is -128 through 127 + 255/256.
+// Overflow wraps unless the operation saturates.
+
+import "math.tul" as m
+import "int32.tul" as i
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+proc widen(x: u16 -> hi: u16, lo: u16) {
+    swp call m::sfrom8 rot 0x00u8
+}
+
+proc magnitudes(a: u16, b: u16 -> ua: u16, ub: u16, neg: u8) {
+    ovr.2 ovr.2 eor.2 pop 0x80u8 and sth
+    call m::abs16 swp.2 call m::abs16 swp.2 sth.r
+}
+
+proc mul_scaled(a: u16, b: u16 -> ph: u16, pl: u16) {
+    call magnitudes sth call m::umul_wide16
+    pop rot 0x00u8 swp swp.2 sth.r if {
+        tail i::neg
+    }
+}
+
+proc div_wide(a: u16, b: u16 -> qh: u16, ql: u16) {
+    ora.k unless {
+        pop.2 pop.2 0x0000u16 0x0000u16
+        return
+    }
+    call magnitudes sth
+    div.2k ovr.2 sth.2 dup.2 sth.2 mul.2 sub.2
+    sth.2r sth.2r swp.2 sth.2
+    ovr.2 0x00FFu16 gth.2 if {
+        dup.2 0x1000u16 gth.2 if {
+            0x0001u16.r
+            loop {
+                0x10u8.r sft.2r swp.2 @sft(1, 0) sft.2 swp.2
+                lth.2k unless {
+                    swp.2 ovr.2 sub.2 swp.2 inc.2r
+                }
+                sth.2kr pop 0x00u8 equ if { continue }
+                break
+            }
+            sth.2r nip sth pop.2 pop.2 sth.r
+        } else {
+            swp.2 @sft(4, 0) sft.2 swp.2 div.2k sth.2k ovr.2 sth.2
+            mul.2 sub.2 @sft(4, 0) sft.2 sth.2r div.2
+            sth.2r @sft(4, 0) sft.2 ora.2 nip
+        }
+    } else {
+        swp.2 @sft(8, 0) sft.2 swp.2 div.2 nip
+    }
+    0x00u8 swp sth.2r rot
+    sth.r if {
+        tail i::neg
+    }
+}
+
+proc narrow(hi: u16, lo: u16 -> x: u16) {
+    dup 0x00u8 neq sth ovr.2 pop @sft(0, 7) sft sth.r and sth
+    pop rot pop
+    sth.r if { inc.2 }
+}
+
+proc sat(hi: u16, lo: u16 -> x: u16) {
+    dup.2 call i::sfrom16 pop.2 rot.2 equ.2k if {
+        pop.2 pop.2
+        return
+    }
+    nip.2 nip.2 pop @sft(0, 7) sft 0x00u8 swp 0x7FFFu16 add.2
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+pub inline proc from_int(n: u16 -> x: u16) {
+    nip 0x00u8
+}
+
+pub proc from_ratio(num: u16, den: u16 -> x: u16) {
+    tail div
+}
+
+pub proc trunc(x: u16 -> n: u16) {
+    ovr @sft(0, 7) sft ovr 0x00u8 neq and sth
+    call floor 0x00u8 sth.r add.2
+}
+
+pub proc floor(x: u16 -> n: u16) {
+    pop tail m::sfrom8
+}
+
+pub proc ceil(x: u16 -> n: u16) {
+    dup 0x00u8 neq sth call floor 0x00u8 sth.r add.2
+}
+
+pub proc round(x: u16 -> n: u16) {
+    ovr @sft(0, 7) sft 0x7Fu8 add ovr lth sth
+    call floor 0x00u8 sth.r add.2
+}
+
+pub inline proc add (a: u16, b: u16 -> sum: u16) {
+    add.2
+}
+
+pub inline proc sub (a: u16, b: u16 -> diff: u16) {
+    sub.2
+}
+
+pub inline proc neg(x: u16 -> y: u16) {
+    0x0000u16 swp.2 sub.2
+}
+
+pub proc abs(x: u16 -> mag: u16) {
+    tail m::abs16
+}
+
+pub proc mul (a: u16, b: u16 -> prod: u16) {
+    call mul_scaled nip.2
+}
+
+pub proc div (a: u16, b: u16 -> quot: u16) {
+    call div_wide nip.2
+}
+
+pub proc mul_sat(a: u16, b: u16 -> prod: u16) {
+    call mul_scaled tail sat
+}
+
+pub proc div_sat(a: u16, b: u16 -> quot: u16) {
+    call div_wide tail sat
+}
+
+pub proc mac(ah: u16, al: u16, a: u16, b: u16 -> sh: u16, sl: u16) {
+    call m::smul_wide16 tail i::add
+}
+
+pub proc mul_add(a: u16, b: u16, c: u16 -> sum: u16) {
+    sth.2 call m::smul_wide16 sth.2r call widen call i::add tail narrow
+}
+
+pub proc clamp(x: u16, lo: u16, hi: u16 -> y: u16) {
+    tail m::sclamp16
+}
+
+pub proc sqrt(x: u16 -> root: u16) {
+    dup.2 pop 0x80u8 and if {
+        pop.2 0x0000u16
+        return
+    }
+    0x0000u16 0x0000u16 rot.2 0x0Cu8
+    loop {
+        sth dup.2 @sft(0, 14) sft.2 swp.2 @sft(2, 0) sft.2 sth.2
+        swp.2 @sft(2, 0) sft.2 ora.2
+        ovr.2 @sft(2, 0) sft.2 inc.2 lth.2k if {
+            pop.2 swp.2 @sft(1, 0) sft.2 swp.2
+        } else {
+            sub.2 swp.2 @sft(1, 0) sft.2 inc.2 swp.2
+        }
+        sth.2r sth.r 0x01u8 sub dup if { continue }
+        break
+    }
+    pop pop.2 pop.2
+}
+
+pub proc lerp(a: u16, b: u16, t: u16 -> x: u16) {
+    dup.2 sth.2 swp.2 sth.2 0x0100u16 swp.2 sub.2 call m::smul_wide16
+    sth.2r sth.2r call mac tail narrow
+}
+
+when TEST_STDLIB_FIX88 {
+    zp {
+        failed: u8
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    inline proc expect32(ah: u16, al: u16, bh: u16, bl: u16 ->) {
+        call i::eq call test_result
+    }
+
+    vector reset {
+        // from_int, from_ratio
+        0x0000u16 call from_int 0x0000u16 call expect16
+        0x007Fu16 call from_int 0x7F00u16 call expect16
+        0xFF80u16 call from_int 0x8000u16 call expect16
+        0x0080u16 call from_int 0x8000u16 call expect16
+        0x0100u16 call from_int 0x0000u16 call expect16
+        0x0001u16 0x003Cu16 call from_ratio 0x0004u16 call expect16
+        0xFFFFu16 0x0003u16 call from_ratio 0xFFABu16 call expect16
+        0x0001u16 0xFFFDu16 call from_ratio 0xFFABu16 call expect16
+        0xFFFFu16 0xFFFDu16 call from_ratio 0x0055u16 call expect16
+        0x4000u16 0x8000u16 call from_ratio 0xFF80u16 call expect16
+        0x8000u16 0x8000u16 call from_ratio 0x0100u16 call expect16
+        0x7FFFu16 0x0001u16 call from_ratio 0xFF00u16 call expect16
+        0xFF80u16 0x0000u16 call from_ratio 0x0000u16 call expect16
+
+        // rounding
+        0x01FFu16 call trunc 0x0001u16 call expect16
+        0xFE01u16 call trunc 0xFFFFu16 call expect16
+        0xFE00u16 call trunc 0xFFFEu16 call expect16
+        0xFFFFu16 call trunc 0x0000u16 call expect16
+        0x8000u16 call trunc 0xFF80u16 call expect16
+        0x01FFu16 call floor 0x0001u16 call expect16
+        0xFEFFu16 call floor 0xFFFEu16 call expect16
+        0x8000u16 call floor 0xFF80u16 call expect16
+        0x0100u16 call ceil 0x0001u16 call expect16
+        0x0101u16 call ceil 0x0002u16 call expect16
+        0xFE01u16 call ceil 0xFFFFu16 call expect16
+        0xFE00u16 call ceil 0xFFFEu16 call expect16
+        0x7FFFu16 call ceil 0x0080u16 call expect16
+        0x017Fu16 call round 0x0001u16 call expect16
+        0x0180u16 call round 0x0002u16 call expect16
+        0x0181u16 call round 0x0002u16 call expect16
+        0xFE7Fu16 call round 0xFFFEu16 call expect16
+        0xFE80u16 call round 0xFFFEu16 call expect16
+        0xFE81u16 call round 0xFFFFu16 call expect16
+        0x8000u16 call round 0xFF80u16 call expect16
+        0x7FFFu16 call round 0x0080u16 call expect16
+
+        // add, sub, neg, abs
+        0x0180u16 0xFFC0u16 call add 0x0140u16 call expect16
+        0x7FFFu16 0x0001u16 call add 0x8000u16 call expect16
+        0x0180u16 0xFFC0u16 call sub 0x01C0u16 call expect16
+        0x8000u16 0x0001u16 call sub 0x7FFFu16 call expect16
+        0x0180u16 call neg 0xFE80u16 call expect16
+        0x8000u16 call neg 0x8000u16 call expect16
+        0x0000u16 call abs 0x0000u16 call expect16
+        0x0180u16 call abs 0x0180u16 call expect16
+        0xFE80u16 call abs 0x0180u16 call expect16
+        0x8000u16 call abs 0x8000u16 call expect16
+
+        // mul, div
+        0x0180u16 0x0180u16 call mul 0x0240u16 call expect16
+        0xFF80u16 0x0180u16 call mul 0xFF40u16 call expect16
+        0xFFFFu16 0x0001u16 call mul 0x0000u16 call expect16
+        0xFFFFu16 0x0101u16 call mul 0xFFFFu16 call expect16
+        0x8000u16 0x7FFFu16 call mul 0x0080u16 call expect16
+        0x8000u16 0x8000u16 call mul 0x0000u16 call expect16
+        0x0000u16 0x8000u16 call mul 0x0000u16 call expect16
+        0x0100u16 0x0300u16 call div 0x0055u16 call expect16
+        0xFF00u16 0x0300u16 call div 0xFFABu16 call expect16
+        0x0100u16 0xFD00u16 call div 0xFFABu16 call expect16
+        0xFF00u16 0xFD00u16 call div 0x0055u16 call expect16
+        0x0001u16 0x0300u16 call div 0x0000u16 call expect16
+        0x8000u16 0x0100u16 call div 0x8000u16 call expect16
+        0x8000u16 0xFF00u16 call div 0x8000u16 call expect16
+        0x1234u16 0x0000u16 call div 0x0000u16 call expect16
+
+        // div shift thresholds
+        0x00FFu16 0x1001u16 call div 0x000Fu16 call expect16
+        0x0100u16 0x1001u16 call div 0x000Fu16 call expect16
+        0x1FFFu16 0x1000u16 call div 0x01FFu16 call expect16
+        0x2001u16 0x1001u16 call div 0x01FFu16 call expect16
+        0x1000u16 0xEFFFu16 call div 0xFF01u16 call expect16
+        0x7FFFu16 0x8000u16 call div 0xFF01u16 call expect16
+        0x8000u16 0x8000u16 call div 0x0100u16 call expect16
+        0x8000u16 0x0001u16 call div 0x0000u16 call expect16
+
+        // saturation
+        0xFF80u16 0x0180u16 call mul_sat 0xFF40u16 call expect16
+        0x7FFFu16 0x0100u16 call mul_sat 0x7FFFu16 call expect16
+        0x7FFFu16 0x0101u16 call mul_sat 0x7FFFu16 call expect16
+        0x8000u16 0x0100u16 call mul_sat 0x8000u16 call expect16
+        0x8000u16 0x0101u16 call mul_sat 0x8000u16 call expect16
+        0x8000u16 0xFF00u16 call mul_sat 0x7FFFu16 call expect16
+        0x8000u16 0x8000u16 call mul_sat 0x7FFFu16 call expect16
+        0x0101u16 0x7F80u16 call mul_sat 0x7FFFu16 call expect16
+        0x0101u16 0x7F81u16 call mul 0x8000u16 call expect16
+        0x0101u16 0x7F81u16 call mul_sat 0x7FFFu16 call expect16
+        0xFEFFu16 0x7F81u16 call mul_sat 0x8000u16 call expect16
+        0x0100u16 0x0300u16 call div_sat 0x0055u16 call expect16
+        0xFF00u16 0x0300u16 call div_sat 0xFFABu16 call expect16
+        0x7FFFu16 0x0100u16 call div_sat 0x7FFFu16 call expect16
+        0x7FFFu16 0x00FFu16 call div_sat 0x7FFFu16 call expect16
+        0x8000u16 0x0100u16 call div_sat 0x8000u16 call expect16
+        0x8001u16 0x00FFu16 call div_sat 0x8000u16 call expect16
+        0x8000u16 0xFF00u16 call div_sat 0x7FFFu16 call expect16
+        0x7FFFu16 0x0001u16 call div_sat 0x7FFFu16 call expect16
+        0x8000u16 0x0001u16 call div_sat 0x8000u16 call expect16
+        0x0000u16 0x0000u16 call div_sat 0x0000u16 call expect16
+        0x8000u16 0x0000u16 call div_sat 0x0000u16 call expect16
+
+        // mac, mul_add
+        0x0000u16 0x0000u16 0x0180u16 0xFF80u16 call mac 0xFFFFu16 0x4000u16 call expect32
+        0x0000u16 0xFFFFu16 0x0001u16 0x0001u16 call mac 0x0001u16 0x0000u16 call expect32
+        0x7FFFu16 0xFFFFu16 0x0001u16 0x0001u16 call mac 0x8000u16 0x0000u16 call expect32
+        0x8000u16 0x0000u16 0xFFFFu16 0x0001u16 call mac 0x7FFFu16 0xFFFFu16 call expect32
+        0x89ABu16 0xCDEFu16 0x0000u16 0x8000u16 call mac 0x89ABu16 0xCDEFu16 call expect32
+        0x0000u16 0x0000u16 0x8000u16 0x8000u16 call mac
+        0x8000u16 0x8000u16 call mac 0x8000u16 0x0000u16 call expect32
+        0x0180u16 0x0180u16 0x00C0u16 call mul_add 0x0300u16 call expect16
+        0x0001u16 0x0080u16 0xFFFFu16 call mul_add 0x0000u16 call expect16
+        0xFFFFu16 0x0080u16 0x0001u16 call mul_add 0x0000u16 call expect16
+        0x8000u16 0xFF00u16 0xFF00u16 call mul_add 0x7F00u16 call expect16
+        0x7FFFu16 0x0100u16 0x0001u16 call mul_add 0x8000u16 call expect16
+
+        // clamp, sqrt, lerp
+        0x8000u16 0xFE80u16 0x0180u16 call clamp 0xFE80u16 call expect16
+        0xFE80u16 0xFE80u16 0x0180u16 call clamp 0xFE80u16 call expect16
+        0xFFFFu16 0xFE80u16 0x0180u16 call clamp 0xFFFFu16 call expect16
+        0x0180u16 0xFE80u16 0x0180u16 call clamp 0x0180u16 call expect16
+        0x7FFFu16 0xFE80u16 0x0180u16 call clamp 0x0180u16 call expect16
+        0x0000u16 0xFF80u16 0xFF80u16 call clamp 0xFF80u16 call expect16
+        0x8000u16 call sqrt 0x0000u16 call expect16
+        0xFFFFu16 call sqrt 0x0000u16 call expect16
+        0x0000u16 call sqrt 0x0000u16 call expect16
+        0x0001u16 call sqrt 0x0010u16 call expect16
+        0x0002u16 call sqrt 0x0016u16 call expect16
+        0x00FFu16 call sqrt 0x00FFu16 call expect16
+        0x0100u16 call sqrt 0x0100u16 call expect16
+        0x0200u16 call sqrt 0x016Au16 call expect16
+        0x0240u16 call sqrt 0x0180u16 call expect16
+        0x3FFFu16 call sqrt 0x07FFu16 call expect16
+        0x4000u16 call sqrt 0x0800u16 call expect16
+        0x7FFFu16 call sqrt 0x0B50u16 call expect16
+        0x8000u16 0x7FFFu16 0x0000u16 call lerp 0x8000u16 call expect16
+        0x8000u16 0x7FFFu16 0x0100u16 call lerp 0x7FFFu16 call expect16
+        0x8000u16 0x7FFFu16 0x0040u16 call lerp 0xC000u16 call expect16
+        0x7FFFu16 0x8000u16 0x0040u16 call lerp 0x3FFFu16 call expect16
+        0x8000u16 0x7FFFu16 0x0080u16 call lerp 0x0000u16 call expect16
+        0xFFFEu16 0x0001u16 0x0080u16 call lerp 0x0000u16 call expect16
+        0x0100u16 0x0400u16 0x0055u16 call lerp 0x01FFu16 call expect16
+        0xFF80u16 0xFF80u16 0x0080u16 call lerp 0xFF80u16 call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

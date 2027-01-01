@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Memory utility functions.
+// Lengths are in bytes. Non-empty ranges must fit within the 64 KiB page.
+// Empty ranges perform no reads or writes to the supplied addresses.
+
+// Copy len bytes from src to dst. Regions may overlap.
+pub proc mov(src: u16, dst: u16, len: u16 ->) {
+    rot.2 rot.2 // ( len src dst )
+    equ.2k if {
+        pop.2 pop.2 pop.2
+        return
+    }
+    lth.2k if {
+        // Backward copy when src < dst
+        rot.2 swp.2 ovr.2 add.2 sth.2 // ( src len | dst_end )
+        dup 0x01u8 and sth ovr.2 add.2 sth.r if {
+            0x0001u16 sub.2 lda.k
+            0x0001u16.r sub.2r sth.2kr sta
+        }
+        loop {
+            equ.2k if { break }
+            0x0002u16 sub.2 lda.2k
+            0x0002u16.r sub.2r sth.2kr sta.2
+        }
+        pop.2 pop.2 pop.2r
+        return
+    }
+    rot.2 tail copy
+}
+
+// Copy len bytes from src to dst. Regions must not overlap.
+pub proc copy(src: u16, dst: u16, len: u16 ->) {
+    swp.2 sth.2 // ( src len | dst )
+    dup 0x01u8 and sth ovr.2 add.2 swp.2 sth.r if {
+        lda.k sth.2kr sta inc.2r inc.2
+    }
+    loop {
+        equ.2k if { break }
+        lda.2k sth.2kr sta.2 inc.2r inc.2r inc.2 inc.2
+    }
+    pop.2 pop.2 pop.2r
+}
+
+// Returns 1 if regions are identical (including len == 0), else 0.
+pub proc eq(a: u16, b: u16, len: u16 -> flag: u8) {
+    call neq 0x00u8 equ
+}
+
+// Returns 1 if any byte differs (0 when equal or len == 0).
+pub proc neq (a: u16, b: u16, len: u16 -> flag: u8) {
+    swp.2 sth.2 // ( a len | b )
+    dup 0x01u8 and sth ovr.2 add.2 swp.2 sth.r if {
+        lda.k lda.kr sth.r neq if {
+            pop.2 pop.2 pop.2r 0x01u8
+            return
+        }
+        inc.2 inc.2r
+    }
+    loop {
+        equ.2k if { break }
+        lda.2k lda.2kr sth.2r neq.2 if {
+            pop.2 pop.2 pop.2r 0x01u8
+            return
+        }
+        inc.2 inc.2 inc.2r inc.2r
+    }
+    pop.2 pop.2 pop.2r 0x00u8
+}
+
+// Search for the first byte c in [a, a+len).
+// Returns (addr, 1) on success or (0x0000, 0) on failure.
+pub proc search(a: u16, len: u16, c: u8 -> addr: u16, found: u8) {
+    sth ovr.2 add.2 swp.2 // ( end cursor | c )
+    loop {
+        equ.2k if {
+            pop.2 pop.2 pop.r 0x0000u16 0x00u8
+            return
+        }
+        lda.k sth.kr equ if {
+            nip.2 pop.r 0x01u8
+            return
+        }
+        inc.2
+    }
+}
+
+// Search for the first short c at offsets 0, 2, 4, ... from a.
+// Ignores any trailing lone byte. Returns (addr, 1) or (0x0000, 0).
+pub proc search2(a: u16, len: u16, c: u16 -> addr: u16, found: u8) {
+    sth.2 0xFEu8 and ovr.2 add.2 swp.2 // ( end cursor | c )
+    loop {
+        equ.2k if {
+            pop.2 pop.2 pop.2r 0x0000u16 0x00u8
+            return
+        }
+        lda.2k sth.2kr equ.2 if {
+            nip.2 pop.2r 0x01u8
+            return
+        }
+        inc.2 inc.2
+    }
+}
+
+// Search for m-byte region b in l-byte region a at offsets 0, s, 2*s, ...
+// Returns 1 on match; 0 if either region is empty, m > l, or s == 0.
+pub proc searchv(a: u16, l: u16, b: u16, m: u16, s: u8 -> found: u8) {
+    0x00u8 swp rot.2 sth.2 swp.2 dup.2 sth.2 // ( a l stride m | b m )
+    rot.2 swp.2 // ( a stride l m )
+    dup.2 ora unless {
+        pop.2 pop.2 pop.2 pop.2 pop.2r pop.2r 0x00u8
+        return
+    }
+    lth.2k if {
+        pop.2 pop.2 pop.2 pop.2 pop.2r pop.2r 0x00u8
+        return
+    }
+    sub.2 rot.2 rot.2 // ( remaining candidate stride )
+    dup.2 ora unless {
+        pop.2 pop.2 pop.2 pop.2r pop.2r 0x00u8
+        return
+    }
+    loop {
+        ovr.2 ovr.2r sth.2r sth.2kr call eq if {
+            pop.2 pop.2 pop.2 pop.2r pop.2r 0x01u8
+            return
+        }
+        rot.2 ovr.2 lth.2k if {
+            pop.2 pop.2 pop.2 pop.2 pop.2r pop.2r 0x00u8
+            return
+        }
+        sub.2 swp.2 dup.2 sth.2 rot.2 add.2 sth.2r
+    }
+}
+
+// Fill len bytes starting at a with byte value c.
+pub proc set(a: u16, len: u16, c: u8 ->) {
+    dup tail set2
+}
+
+// Fill len bytes starting at a with repeating 16-bit value c.
+// When len is odd, the trailing byte receives the upper byte of c.
+pub proc set2(a: u16, len: u16, c: u16 ->) {
+    sth.2 dup 0x01u8 and sth ovr.2 add.2 swp.2 sth.r if {
+        swp.2 0x0001u16 sub.2 dup.2 sth.2kr pop rot rot sta swp.2
+    }
+    loop {
+        equ.2k if { break }
+        sth.2kr ovr.2 sta.2 inc.2 inc.2
+    }
+    pop.2 pop.2 pop.2r
+}
+
+when TEST_STDLIB_MEMORY {
+    zp {
+        scratch: u8
+        failed: u8
+    }
+
+    bss {
+        large_buf: [u8; 0x183]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        source: [u8; 6] = [0x12, 0x34, 0x56, 0x56, 0x78, 0x9A]
+        same: [u8; 6] = [0x12, 0x34, 0x56, 0x56, 0x78, 0x9A]
+        different: [u8; 6] = [0x12, 0x34, 0x99, 0x56, 0x78, 0x9A]
+        different_tail: [u8; 6] = [0x12, 0x34, 0x56, 0x56, 0x00, 0x9A]
+        needle: [u8; 3] = [0x56, 0x56, 0x78]
+        repeat: [u8; 6] = [0x12, 0x34, 0x12, 0x34, 0x12, 0x34]
+        copy_buf: [u8; 6] = [0xEE; 6]
+        move_right: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06]
+        move_left: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06]
+        move_even: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06]
+        fill_buf: [u8; 6] = [0xEE; 6]
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    proc expect_search(a: u16, f: u8, ea: u16, ef: u8 ->) {
+        sth rot sth.r equ sth equ.2 sth.r and tail test_result
+    }
+
+    vector reset {
+        // copy
+        @addr(source) @addr(copy_buf) 0x0000u16 call copy
+        @addr(copy_buf) lda.2 0xEEEEu16 call expect16
+
+        @addr(source) @addr(copy_buf) 0x0005u16 call copy
+        @addr(copy_buf) lda.2 0x1234u16 equ.2
+        (@addr(copy_buf) + 2u16) lda.2 0x5656u16 equ.2 and
+        (@addr(copy_buf) + 4u16) lda.2 0x78EEu16 equ.2 and call test_result
+
+        @addr(source) inc.2 @addr(copy_buf) 0x0004u16 call copy
+        @addr(copy_buf) lda.2 0x3456u16 equ.2
+        (@addr(copy_buf) + 2u16) lda.2 0x5678u16 equ.2 and
+        (@addr(copy_buf) + 4u16) lda.2 0x78EEu16 equ.2 and call test_result
+
+        @addr(source) @addr(copy_buf) 0x0001u16 call copy
+        @addr(copy_buf) lda.2 0x1256u16 call expect16
+
+        // mov
+        @addr(move_right) @addr(move_right) inc.2 0x0005u16 call mov
+        @addr(move_right) lda.2 0x0101u16 equ.2
+        (@addr(move_right) + 2u16) lda.2 0x0203u16 equ.2 and
+        (@addr(move_right) + 4u16) lda.2 0x0405u16 equ.2 and call test_result
+
+        @addr(move_left) inc.2 @addr(move_left) 0x0005u16 call mov
+        @addr(move_left) lda.2 0x0203u16 equ.2
+        (@addr(move_left) + 2u16) lda.2 0x0405u16 equ.2 and
+        (@addr(move_left) + 4u16) lda.2 0x0606u16 equ.2 and call test_result
+
+        @addr(move_even) (@addr(move_even) + 2u16) 0x0004u16 call mov
+        @addr(move_even) lda.2 0x0102u16 equ.2
+        (@addr(move_even) + 2u16) lda.2 0x0102u16 equ.2 and
+        (@addr(move_even) + 4u16) lda.2 0x0304u16 equ.2 and call test_result
+
+        @addr(move_even) @addr(move_even) 0x0006u16 call mov
+        (@addr(move_even) + 4u16) lda.2 0x0304u16 call expect16
+
+        @addr(source) @addr(move_even) 0x0000u16 call mov
+        @addr(move_even) @addr(source) 0x0000u16 call mov
+        @addr(move_even) lda.2 0x0102u16 equ.2 @addr(source) lda.2 0x1234u16 equ.2 and call test_result
+
+        @addr(source) @addr(move_even) 0x0001u16 call mov
+        @addr(move_even) lda.2 0x1202u16 call expect16
+
+        // eq / neq
+        @addr(source) @addr(same) 0x0000u16 call eq 0x01u8 call expect8
+        @addr(source) @addr(same) 0x0000u16 call neq 0x00u8 call expect8
+        @addr(source) @addr(same) 0x0006u16 call eq 0x01u8 call expect8
+        @addr(source) @addr(same) 0x0005u16 call neq 0x00u8 call expect8
+        @addr(source) @addr(different) 0x0005u16 call eq 0x00u8 call expect8
+        @addr(source) @addr(different) 0x0004u16 call neq 0x01u8 call expect8
+        @addr(source) @addr(different_tail) 0x0005u16 call eq 0x00u8 call expect8
+        @addr(source) @addr(different_tail) 0x0004u16 call eq 0x01u8 call expect8
+        @addr(source) inc.2 @addr(source) 0x0001u16 call neq 0x01u8 call expect8
+
+        // search
+        @addr(source) 0x0000u16 0x12u8 call search 0x0000u16 0x00u8 call expect_search
+        @addr(source) 0x0006u16 0x56u8 call search(@addr(source) + 2u16) 0x01u8 call expect_search
+        @addr(source) 0x0001u16 0x12u8 call search @addr(source) 0x01u8 call expect_search
+        @addr(source) 0x0004u16 0x78u8 call search 0x0000u16 0x00u8 call expect_search
+        @addr(source) 0x0005u16 0x78u8 call search(@addr(source) + 4u16) 0x01u8 call expect_search
+        0x5Au8 @store(scratch)
+        @addr(scratch) 0x0001u16 0x5Au8 call search @addr(scratch) 0x01u8 call expect_search
+
+        // search2
+        @addr(source) 0x0000u16 0x1234u16 call search2 0x0000u16 0x00u8 call expect_search
+        @addr(source) 0x0001u16 0x1234u16 call search2 0x0000u16 0x00u8 call expect_search
+        @addr(source) 0x0002u16 0x1234u16 call search2 @addr(source) 0x01u8 call expect_search
+        @addr(source) 0x0006u16 0x3456u16 call search2 0x0000u16 0x00u8 call expect_search
+        @addr(source) inc.2 0x0003u16 0x3456u16 call search2 @addr(source) inc.2 0x01u8 call expect_search
+        @addr(source) 0x0005u16 0x789Au16 call search2 0x0000u16 0x00u8 call expect_search
+        @addr(source) 0x0006u16 0x789Au16 call search2(@addr(source) + 4u16) 0x01u8 call expect_search
+        @addr(repeat) 0x0006u16 0x1234u16 call search2 @addr(repeat) 0x01u8 call expect_search
+
+        // searchv
+        @addr(source) 0x0006u16 @addr(needle) 0x0003u16 0x02u8 call searchv 0x01u8 call expect8
+        @addr(source) 0x0006u16 @addr(needle) 0x0003u16 0x03u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0004u16 @addr(needle) 0x0003u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0003u16 @addr(needle) 0x0003u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0006u16 @addr(same) 0x0006u16 0xFFu8 call searchv 0x01u8 call expect8
+        @addr(source) 0x0006u16 @addr(needle) 0x0003u16 0xFFu8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0006u16 @addr(needle) 0x0003u16 0x00u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0000u16 @addr(needle) 0x0003u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0006u16 @addr(needle) 0x0000u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0000u16 @addr(needle) 0x0000u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0002u16 @addr(needle) 0x0003u16 0x01u8 call searchv 0x00u8 call expect8
+        @addr(source) 0x0006u16 @addr(source) 0x0001u16 0x01u8 call searchv 0x01u8 call expect8
+        @addr(large_buf) 0x0182u16 @addr(needle) 0x0003u16 0x80u8 call searchv 0x00u8 call expect8
+        @addr(needle) (@addr(large_buf) + 0x0180u16) 0x0003u16 call copy
+        @addr(large_buf) 0x0183u16 @addr(needle) 0x0003u16 0x80u8 call searchv 0x01u8 call expect8
+
+        // set / set2
+        @addr(fill_buf) 0x0000u16 0xAAu8 call set
+        @addr(fill_buf) 0x0000u16 0x1234u16 call set2
+        @addr(fill_buf) lda.2 0xEEEEu16 call expect16
+
+        @addr(fill_buf) 0x0005u16 0xAAu8 call set
+        @addr(fill_buf) lda.2 0xAAAAu16 equ.2
+        (@addr(fill_buf) + 2u16) lda.2 0xAAAAu16 equ.2 and
+        (@addr(fill_buf) + 4u16) lda.2 0xAAEEu16 equ.2 and call test_result
+
+        @addr(fill_buf) inc.2 0x0003u16 0x1234u16 call set2
+        @addr(fill_buf) lda.2 0xAA12u16 equ.2
+        (@addr(fill_buf) + 2u16) lda.2 0x3412u16 equ.2 and
+        (@addr(fill_buf) + 4u16) lda.2 0xAAEEu16 equ.2 and call test_result
+
+        @addr(fill_buf) 0x0004u16 0x789Au16 call set2
+        @addr(fill_buf) lda.2 0x789Au16 equ.2
+        (@addr(fill_buf) + 2u16) lda.2 0x789Au16 equ.2 and call test_result
+
+        @addr(fill_buf) 0x0001u16 0xBCDEu16 call set2
+        @addr(fill_buf) lda.2 0xBC9Au16 call expect16
+
+        @addr(large_buf) 0x0183u16 0xA5u8 call set
+        @addr(large_buf) 0x0183u16 0xA5A5u16 call search2 @addr(large_buf) 0x01u8 call expect_search
+        (@addr(large_buf) + 0x0182u16) lda 0xA5u8 call expect8
+
+        // page-end wrap safety
+        @addr(source) 0xFFFBu16 0x0005u16 call copy
+        0xFFFBu16 @addr(source) 0x0005u16 call eq 0x01u8 call expect8
+        0xFFFBu16 0x0005u16 0x78u8 call search 0xFFFFu16 0x01u8 call expect_search
+        0xFFFCu16 0x0004u16 0x5678u16 call search2 0xFFFEu16 0x01u8 call expect_search
+        0xFFFDu16 0x0003u16 0x5656u16 call search2 0xFFFDu16 0x01u8 call expect_search
+        0xFFFBu16 0xFFFCu16 0x0004u16 call mov
+        0xFFFCu16 @addr(source) 0x0004u16 call eq 0x01u8 call expect8
+        0xFFFCu16 0xFFFBu16 0x0004u16 call mov
+        0xFFFBu16 @addr(source) 0x0004u16 call eq 0x01u8 call expect8
+        0xFFFDu16 0x0003u16 0xABCDu16 call set2
+        0xFFFDu16 lda.2 0xABCDu16 equ.2 0xFFFFu16 lda 0xABu8 equ and call test_result
+        @load(scratch) 0x5Au8 call expect8
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

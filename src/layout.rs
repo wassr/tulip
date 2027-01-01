@@ -64,37 +64,106 @@ fn compute_live_set(
     let mut live_procs = HashSet::new();
     let mut live_vectors = HashSet::new();
     let mut live_slots = HashSet::new();
-    let mut queue: VecDeque<usize> = VecDeque::new();
+    let mut proc_queue: VecDeque<usize> = VecDeque::new();
+    let mut slot_queue: VecDeque<SlotId> = VecDeque::new();
 
     for (idx, blk) in blocks.iter().enumerate() {
         if let CodeOwner::Vector(vid) = blk.owner {
             live_vectors.insert(vid);
-            queue.push_back(idx);
+            proc_queue.push_back(idx);
         }
     }
 
-    while let Some(idx) = queue.pop_front() {
-        let blk = &blocks[idx];
-        for &pid in &blk.referenced_procs {
-            if live_procs.insert(pid)
-                && let Some(pidx) = blocks.iter().position(|b| matches!(b.owner, CodeOwner::Proc(id) if id == pid))
-            {
-                queue.push_back(pidx);
+    while !proc_queue.is_empty() || !slot_queue.is_empty() {
+        while let Some(idx) = proc_queue.pop_front() {
+            let blk = &blocks[idx];
+            for &pid in &blk.referenced_procs {
+                if live_procs.insert(pid)
+                    && let Some(pidx) = blocks
+                        .iter()
+                        .position(|b| matches!(b.owner, CodeOwner::Proc(id) if id == pid))
+                {
+                    proc_queue.push_back(pidx);
+                }
+            }
+            for &vid in &blk.referenced_vectors {
+                if live_vectors.insert(vid)
+                    && let Some(vidx) = blocks
+                        .iter()
+                        .position(|b| matches!(b.owner, CodeOwner::Vector(id) if id == vid))
+                {
+                    proc_queue.push_back(vidx);
+                }
+            }
+            for &sid in &blk.referenced_slots {
+                if live_slots.insert(sid) {
+                    slot_queue.push_back(sid);
+                }
             }
         }
-        for &vid in &blk.referenced_vectors {
-            if live_vectors.insert(vid)
-                && let Some(vidx) = blocks.iter().position(|b| matches!(b.owner, CodeOwner::Vector(id) if id == vid))
-            {
-                queue.push_back(vidx);
+
+        while let Some(sid) = slot_queue.pop_front() {
+            let slot = &program.slots[sid.0 as usize];
+            let Some(atoms) = &slot.rom_init else {
+                continue;
+            };
+            let mut r_procs = Vec::new();
+            let mut r_vecs = Vec::new();
+            let mut r_slots = Vec::new();
+            for atom in atoms {
+                match atom {
+                    RomAtom::Bytes(_) => {}
+                    RomAtom::Expr { expr, .. } | RomAtom::RawItem { expr, .. } => {
+                        collect_expr_refs(
+                            program,
+                            expr.module,
+                            &expr.expr,
+                            &mut r_procs,
+                            &mut r_vecs,
+                            &mut r_slots,
+                        );
+                    }
+                    RomAtom::Rel {
+                        module, builtin, ..
+                    } => {
+                        collect_builtin_refs(
+                            program,
+                            *module,
+                            builtin,
+                            &mut r_procs,
+                            &mut r_vecs,
+                            &mut r_slots,
+                        );
+                    }
+                }
             }
-        }
-        for &sid in &blk.referenced_slots {
-            live_slots.insert(sid);
+            for pid in r_procs {
+                if live_procs.insert(pid)
+                    && let Some(pidx) = blocks
+                        .iter()
+                        .position(|b| matches!(b.owner, CodeOwner::Proc(id) if id == pid))
+                {
+                    proc_queue.push_back(pidx);
+                }
+            }
+            for vid in r_vecs {
+                if live_vectors.insert(vid)
+                    && let Some(vidx) = blocks
+                        .iter()
+                        .position(|b| matches!(b.owner, CodeOwner::Vector(id) if id == vid))
+                {
+                    proc_queue.push_back(vidx);
+                }
+            }
+            for target_sid in r_slots {
+                if live_slots.insert(target_sid) {
+                    slot_queue.push_back(target_sid);
+                }
+            }
         }
     }
 
-    // Also keep all zp/bss slots (spec §13: --dce targets unused procs and rom slots).
+    // Also keep all zp/bss slots (spec Section 13: --dce targets unused procs and rom slots).
     for slot in &program.slots {
         if slot.section != SectionKind::Rom {
             live_slots.insert(slot.id);
@@ -102,6 +171,64 @@ fn compute_live_set(
     }
 
     (live_procs, live_vectors, live_slots)
+}
+
+fn collect_expr_refs(
+    program: &Program,
+    module: crate::model::ModuleId,
+    expr: &crate::ast::Expr,
+    procs: &mut Vec<ProcId>,
+    vecs: &mut Vec<VectorId>,
+    slots: &mut Vec<SlotId>,
+) {
+    match expr {
+        crate::ast::Expr::Builtin(b) => {
+            collect_builtin_refs(program, module, b, procs, vecs, slots);
+        }
+        crate::ast::Expr::Unary { expr, .. } | crate::ast::Expr::Cast { expr, .. } => {
+            collect_expr_refs(program, module, expr, procs, vecs, slots);
+        }
+        crate::ast::Expr::Binary { lhs, rhs, .. } => {
+            collect_expr_refs(program, module, lhs, procs, vecs, slots);
+            collect_expr_refs(program, module, rhs, procs, vecs, slots);
+        }
+        crate::ast::Expr::Lit { .. } | crate::ast::Expr::Ref { .. } => {}
+    }
+}
+
+fn collect_builtin_refs(
+    program: &Program,
+    module: crate::model::ModuleId,
+    b: &crate::ast::BuiltinCall,
+    procs: &mut Vec<ProcId>,
+    vecs: &mut Vec<VectorId>,
+    slots: &mut Vec<SlotId>,
+) {
+    if matches!(
+        b.name.node,
+        crate::ast::BuiltinName::Addr | crate::ast::BuiltinName::Rel
+    ) {
+        if let Some(crate::ast::BuiltinArg::SlotPath(sp)) = b.args.first()
+            && let Ok(Some(sym)) = program.lookup_symbol(
+                module,
+                sp.root.qualifier.as_ref().map(|q| q.node.as_str()),
+                &sp.root.name.node,
+            )
+        {
+            match sym {
+                crate::model::SymbolRef::Proc(id) => procs.push(id),
+                crate::model::SymbolRef::Vector(id) => vecs.push(id),
+                crate::model::SymbolRef::Slot(id) => slots.push(id),
+                _ => {}
+            }
+        }
+        return;
+    }
+    for arg in &b.args {
+        if let crate::ast::BuiltinArg::Expr(e) = arg {
+            collect_expr_refs(program, module, e, procs, vecs, slots);
+        }
+    }
 }
 
 fn align_up(addr: usize, align: usize) -> usize {

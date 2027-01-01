@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 32-bit integer arithmetic.
+// Values are pairs of 16-bit words on the stack, high word first: (ah al).
+// Shift counts and flags are bytes. Arithmetic wraps modulo 2^32.
+// Division by zero returns quotient 0 and the original dividend as remainder.
+// Signed division truncates toward zero; remainder follows the dividend's sign.
+// INT32_MIN / -1 wraps to INT32_MIN with remainder 0.
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+proc compare_high(ah: u16, bh: u16 -> flag: u8) {
+    equ.2k if {
+        pop.2 pop.2 sth.r
+        return
+    }
+    lth.2 pop.r
+}
+
+proc lsh_one(ah: u16, al: u16 -> ch: u16, cl: u16) {
+    dup.2 @sft(0, 15) sft.2 sth.2 @sft(1, 0) sft.2
+    swp.2 @sft(1, 0) sft.2 sth.2r ora.2 swp.2
+}
+
+proc divisor_top_bit(bh: u16, bl: u16 -> bit: u8) {
+    ovr.2 ora if {
+        pop.2 0x10u8
+    } else {
+        nip.2 0x00u8
+    }
+    sth
+    dup.2 0x00FFu16 gth.2 @sft(3, 0) sft dup sth sft.2 add.r
+    dup.2 0x000Fu16 gth.2 @sft(2, 0) sft dup sth sft.2 add.r
+    dup.2 0x0003u16 gth.2 @sft(1, 0) sft dup sth sft.2 add.r
+    0x0001u16 gth.2 sth add.r sth.r
+}
+
+proc zero_shift(ah: u16, al: u16, n: u8 -> zh: u16, zl: u16) {
+    pop pop.2 pop.2 0x0000u16 0x0000u16
+}
+
+proc magnitude(ah: u16, al: u16 -> mh: u16, ml: u16, sign: u16) {
+    ovr.2 @sft(0, 15) sft.2 dup.2 ora if {
+        sth.2 call neg sth.2r
+    }
+}
+
+proc neg_if(ah: u16, al: u16, flag: u8 -> ch: u16, cl: u16) {
+    if { tail neg }
+}
+
+// ---------------------------------------------------------------------------
+// Arithmetic
+// ---------------------------------------------------------------------------
+
+pub proc add (ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    sth.2 swp.2 sth.2r
+    add.2k rot.2
+    lth.2k sth pop.2 nip.2
+    rot.2 rot.2 add.2 0x00u8 sth.r add.2 swp.2
+}
+
+pub proc sub (ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    sth.2 swp.2 sth.2r
+    lth.2k sth sub.2
+    rot.2 rot.2 sub.2 0x00u8 sth.r sub.2 swp.2
+}
+
+pub proc neg(ah: u16, al: u16 -> ch: u16, cl: u16) {
+    call not inc.2
+    dup.2 ora unless {
+        swp.2 inc.2 swp.2
+    }
+}
+
+pub proc mul (ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    zp {
+        a_high: u16
+        a_mid: u8
+        a_low: u8
+        b_high: u16
+        b_mid: u8
+        b_low: u8
+    }
+    @store(b_low) @store(b_mid) @store(b_high)
+    @store(a_low) @store(a_mid) @store(a_high)
+    // Cross products contribute only to the high word.
+    @load(a_high) @load(b_mid) @load(b_low) mul.2
+    @load(b_high) @load(a_mid) @load(a_low) mul.2 add.2 sth.2
+    // Low-word byte products with carry propagation.
+    0x00u8 @load(a_low) 0x00u8 @load(b_low) mul.2 sth 0x00u8 swp
+    0x00u8 @load(a_mid) 0x00u8 @load(b_low) mul.2 add.2
+    dup.2 pop sth nip 0x00u8 swp
+    0x00u8 @load(a_low) 0x00u8 @load(b_mid) mul.2 add.2
+    swp sth 0x00u8 sth.r 0x00u8 sth.r add.2
+    0x00u8 @load(a_mid) 0x00u8 @load(b_mid) mul.2 add.2
+    sth.r rot rot sth.2r add.2 swp.2
+}
+
+pub proc udiv(ah: u16, al: u16, bh: u16, bl: u16 -> qh: u16, ql: u16) {
+    call udivmod pop.2 pop.2
+}
+
+pub proc sdiv(ah: u16, al: u16, bh: u16, bl: u16 -> qh: u16, ql: u16) {
+    call sdivmod pop.2 pop.2
+}
+
+pub proc umod(ah: u16, al: u16, bh: u16, bl: u16 -> rh: u16, rl: u16) {
+    call udivmod rot.2 pop.2 rot.2 pop.2
+}
+
+pub proc smod(ah: u16, al: u16, bh: u16, bl: u16 -> rh: u16, rl: u16) {
+    call sdivmod rot.2 pop.2 rot.2 pop.2
+}
+
+pub proc udivmod(ah: u16, al: u16, bh: u16, bl: u16 -> qh: u16, ql: u16, rh: u16, rl: u16) {
+    zp {
+        divisor: [u8; 4]
+        quotient: [u8; 4]
+        remainder: [u8; 4]
+    }
+    ovr.2 ovr.2 call is_zero if {
+        pop.2 pop.2 0x0000u16 0x0000u16 rot.2 sth.2 rot.2 sth.2r
+        return
+    }
+    @addr(divisor) call store
+    ovr.2 ovr.2 @addr(divisor) call load call ult if {
+        0x0000u16 0x0000u16 rot.2 sth.2 rot.2 sth.2r
+        return
+    }
+    ovr.2 ora unless {
+        // Both operands fit in 16 bits.
+        nip.2 @addr(divisor[2]) lda.2 div.2k
+        dup.2 sth.2 mul.2 sub.2 sth.2r 0x0000u16 swp.2 rot.2 0x0000u16 swp.2
+        return
+    }
+    @addr(divisor) call load call divisor_top_bit dup unless {
+        // Only nonzero divisor with top bit 0 is 1.
+        pop 0x0000u16 0x0000u16
+        return
+    }
+    sth
+    ovr.2 ovr.2 0x20u8 sth.kr sub call ursh @addr(remainder) call store
+    sth.kr call lsh @addr(quotient) call store
+    0x20u8 sth.r sub
+    loop {
+        sth
+        @addr(quotient) call load ovr.2 @sft(0, 15) sft.2 sth.2
+        call lsh_one @addr(quotient) call store
+        @addr(remainder) call load call lsh_one sth.2r ora.2
+        ovr.2 ovr.2 @addr(divisor) call load call ult unless {
+            @addr(divisor) call load call sub
+            @addr(quotient[2]) lda.2k inc.2 swp.2 sta.2
+        }
+        @addr(remainder) call store
+        sth.r 0x01u8 sub dup if { continue }
+        break
+    }
+    pop
+    @addr(quotient) call load
+    @addr(remainder) call load
+}
+
+pub proc sdivmod(ah: u16, al: u16, bh: u16, bl: u16 -> qh: u16, ql: u16, rh: u16, rl: u16) {
+    call magnitude sth.2 sth.2 sth.2
+    call magnitude sth.2r sth.2r sth.2r
+    sth.2 rot.2 sth.2
+    call udivmod
+    sth.2r dup.2 sth.2r eor.2 ora sth
+    ora call neg_if
+    rot.2 sth.2 rot.2 sth.2r sth.r call neg_if
+    rot.2 sth.2 rot.2 sth.2r
+}
+
+// ---------------------------------------------------------------------------
+// Comparisons
+// ---------------------------------------------------------------------------
+
+pub proc eq(ah: u16, al: u16, bh: u16, bl: u16 -> flag: u8) {
+    sth.2 swp.2 sth.2r equ.2 sth equ.2 sth.r and
+}
+
+pub proc is_zero(ah: u16, al: u16 -> flag: u8) {
+    ora.2 0x0000u16 equ.2
+}
+
+pub proc ult(ah: u16, al: u16, bh: u16, bl: u16 -> flag: u8) {
+    sth.2 swp.2 sth.2r lth.2 sth tail compare_high
+}
+
+pub proc slt(ah: u16, al: u16, bh: u16, bl: u16 -> flag: u8) {
+    sth.2 swp.2 sth.2r lth.2 sth
+    0x8000u16 eor.2 swp.2 0x8000u16 eor.2 swp.2
+    tail compare_high
+}
+
+// ---------------------------------------------------------------------------
+// Bitwise and shifts
+// ---------------------------------------------------------------------------
+
+pub proc and (ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    sth.2 swp.2 sth.2r and.2 sth.2 and.2 sth.2r
+}
+
+pub proc or(ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    sth.2 swp.2 sth.2r ora.2 sth.2 ora.2 sth.2r
+}
+
+pub proc xor(ah: u16, al: u16, bh: u16, bl: u16 -> ch: u16, cl: u16) {
+    sth.2 swp.2 sth.2r eor.2 sth.2 eor.2 sth.2r
+}
+
+pub proc not(ah: u16, al: u16 -> ch: u16, cl: u16) {
+    0xFFFFu16 eor.2 swp.2 0xFFFFu16 eor.2 swp.2
+}
+
+pub proc lsh(ah: u16, al: u16, n: u8 -> ch: u16, cl: u16) {
+    dup unless { pop return }
+    dup 0x10u8 lth if {
+        dup @sft(4, 0) sft sth 0x10u8 swp sub sth
+        dup.2 sth.r sft.2
+        swp.2 sth.kr sft.2 rot.2 sth.r sft.2 rot.2 ora.2 swp.2
+        return
+    }
+    dup 0x20u8 lth if {
+        0x0Fu8 and @sft(4, 0) sft sth nip.2 sth.r sft.2 0x0000u16
+        return
+    }
+    tail zero_shift
+}
+
+pub proc ursh(ah: u16, al: u16, n: u8 -> ch: u16, cl: u16) {
+    dup unless { pop return }
+    dup 0x10u8 lth if {
+        dup sth 0x10u8 swp sub @sft(4, 0) sft sth
+        ovr.2 sth.r sft.2
+        swp.2 rot.2 sth.kr sft.2 swp.2 sth.r sft.2 rot.2 ora.2
+        return
+    }
+    dup 0x20u8 lth if {
+        0x0Fu8 and sth pop.2 sth.r sft.2 0x0000u16 swp.2
+        return
+    }
+    tail zero_shift
+}
+
+pub proc srsh(ah: u16, al: u16, n: u8 -> ch: u16, cl: u16) {
+    sth ovr.2 0x8000u16 and.2 ora if {
+        call not sth.r call ursh tail not
+    }
+    sth.r tail ursh
+}
+
+// ---------------------------------------------------------------------------
+// Conversions and big-endian memory access
+// ---------------------------------------------------------------------------
+
+pub inline proc ufrom16(a: u16 -> ch: u16, cl: u16) {
+    0x0000u16 swp.2
+}
+
+pub proc sfrom16(a: u16 -> ch: u16, cl: u16) {
+    dup.2 @sft(0, 15) sft.2 0x0000u16 swp.2 sub.2 swp.2
+}
+
+pub proc load(addr: u16 -> ah: u16, al: u16) {
+    lda.2k swp.2 inc.2 inc.2 lda.2
+}
+
+pub proc store(ah: u16, al: u16, addr: u16 ->) {
+    sth.2 sth.2kr inc.2 inc.2 sta.2 sth.2r sta.2
+}
+
+when TEST_STDLIB_INT32 {
+    zp {
+        failed: u8
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        test_val: [u8; 4] = [0x12, 0x34, 0x56, 0x78]
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect32(ah: u16, al: u16, bh: u16, bl: u16 ->) {
+        call eq call test_result
+    }
+
+    proc expect_divmod(qh: u16, ql: u16, rh: u16, rl: u16, eqh: u16, eql: u16, erh: u16, erl: u16 ->) {
+        sth.2 sth.2 rot.2 sth.2 rot.2 sth.2r
+        sth.2r sth.2r call eq sth call eq sth.r and tail test_result
+    }
+
+    vector reset {
+        // add, sub, neg
+        0x0000u16 0xFFFFu16 0x0000u16 0x0001u16 call add 0x0001u16 0x0000u16 call expect32
+        0xFFFFu16 0xFFFFu16 0x0000u16 0x0001u16 call add 0x0000u16 0x0000u16 call expect32
+        0x7FFFu16 0xFFFFu16 0x0000u16 0x0001u16 call add 0x8000u16 0x0000u16 call expect32
+        0x0001u16 0x0000u16 0x0000u16 0x0001u16 call sub 0x0000u16 0xFFFFu16 call expect32
+        0x0000u16 0x0000u16 0x0000u16 0x0001u16 call sub 0xFFFFu16 0xFFFFu16 call expect32
+        0x0000u16 0x0000u16 0x0001u16 0x0000u16 call sub 0xFFFFu16 0x0000u16 call expect32
+        0x0000u16 0x0000u16 call neg 0x0000u16 0x0000u16 call expect32
+        0x0001u16 0x0000u16 call neg 0xFFFFu16 0x0000u16 call expect32
+        0x8000u16 0x0000u16 call neg 0x8000u16 0x0000u16 call expect32
+
+        // mul
+        0x0000u16 0xFFFFu16 0x0000u16 0xFFFFu16 call mul 0xFFFEu16 0x0001u16 call expect32
+        0x0001u16 0x0001u16 0x0001u16 0x0001u16 call mul 0x0002u16 0x0001u16 call expect32
+        0xFFFFu16 0xFFFEu16 0x0000u16 0x0003u16 call mul 0xFFFFu16 0xFFFAu16 call expect32
+        0x1234u16 0x5678u16 0x0000u16 0x0000u16 call mul 0x0000u16 0x0000u16 call expect32
+        0x0000u16 0x0001u16 0x8000u16 0x0000u16 call mul 0x8000u16 0x0000u16 call expect32
+        0xFFFFu16 0xFFFFu16 0xFFFFu16 0xFFFFu16 call mul 0x0000u16 0x0001u16 call expect32
+        0x1234u16 0x5678u16 0x89ABu16 0xCDEFu16 call mul 0xE242u16 0xD208u16 call expect32
+
+        // udiv, umod, udivmod, sdiv, smod, sdivmod
+        0xFFFFu16 0xFFFFu16 0x0000u16 0x0002u16 call udiv 0x7FFFu16 0xFFFFu16 call expect32
+        0xFFFFu16 0xFFFFu16 0x0000u16 0x0002u16 call umod 0x0000u16 0x0001u16 call expect32
+        0xFFFFu16 0xFFFFu16 0x8000u16 0x0000u16 call udivmod
+        0x0000u16 0x0001u16 0x7FFFu16 0xFFFFu16 call expect_divmod
+        0x0000u16 0x0005u16 0x0001u16 0x0000u16 call udivmod
+        0x0000u16 0x0000u16 0x0000u16 0x0005u16 call expect_divmod
+        0x0000u16 0xFFFFu16 0x0000u16 0x0100u16 call udivmod
+        0x0000u16 0x00FFu16 0x0000u16 0x00FFu16 call expect_divmod
+        0x0000u16 0xFFFFu16 0x0000u16 0xFFFFu16 call udivmod
+        0x0000u16 0x0001u16 0x0000u16 0x0000u16 call expect_divmod
+        0xFFFFu16 0xFFFFu16 0x0000u16 0x0001u16 call udivmod
+        0xFFFFu16 0xFFFFu16 0x0000u16 0x0000u16 call expect_divmod
+        0xFFFFu16 0xFFFFu16 0x0001u16 0x0000u16 call udivmod
+        0x0000u16 0xFFFFu16 0x0000u16 0xFFFFu16 call expect_divmod
+        0x7FFFu16 0xFFFFu16 0x8000u16 0x0000u16 call udivmod
+        0x0000u16 0x0000u16 0x7FFFu16 0xFFFFu16 call expect_divmod
+        0x1234u16 0x5678u16 0x0000u16 0x0000u16 call udivmod
+        0x0000u16 0x0000u16 0x1234u16 0x5678u16 call expect_divmod
+        0xFFFFu16 0xFFF9u16 0x0000u16 0x0003u16 call sdiv 0xFFFFu16 0xFFFEu16 call expect32
+        0xFFFFu16 0xFFF9u16 0x0000u16 0x0003u16 call smod 0xFFFFu16 0xFFFFu16 call expect32
+        0x0000u16 0x0007u16 0xFFFFu16 0xFFFDu16 call sdivmod
+        0xFFFFu16 0xFFFEu16 0x0000u16 0x0001u16 call expect_divmod
+        0xFFFFu16 0xFFF9u16 0xFFFFu16 0xFFFDu16 call sdivmod
+        0x0000u16 0x0002u16 0xFFFFu16 0xFFFFu16 call expect_divmod
+        0x8000u16 0x0000u16 0xFFFFu16 0xFFFFu16 call sdivmod
+        0x8000u16 0x0000u16 0x0000u16 0x0000u16 call expect_divmod
+        0x8000u16 0x0000u16 0x0000u16 0x0001u16 call sdivmod
+        0x8000u16 0x0000u16 0x0000u16 0x0000u16 call expect_divmod
+        0xFFFFu16 0xFFF9u16 0x0000u16 0x0000u16 call sdivmod
+        0x0000u16 0x0000u16 0xFFFFu16 0xFFF9u16 call expect_divmod
+
+        // comparisons
+        0xABCDu16 0x1234u16 0xABCDu16 0x1234u16 call eq 0x01u8 call expect8
+        0xABCDu16 0x1234u16 0xABCDu16 0x1235u16 call eq 0x00u8 call expect8
+        0xABCDu16 0x1234u16 0xABCEu16 0x1234u16 call eq 0x00u8 call expect8
+        0x0000u16 0x0000u16 call is_zero 0x01u8 call expect8
+        0x0001u16 0x0000u16 call is_zero 0x00u8 call expect8
+        0x0000u16 0x0001u16 call is_zero 0x00u8 call expect8
+        0x0000u16 0xFFFFu16 0x0001u16 0x0000u16 call ult 0x01u8 call expect8
+        0x8000u16 0x0000u16 0x7FFFu16 0xFFFFu16 call ult 0x00u8 call expect8
+        0x8000u16 0x0000u16 0x7FFFu16 0xFFFFu16 call slt 0x01u8 call expect8
+        0x7FFFu16 0xFFFFu16 0x8000u16 0x0000u16 call slt 0x00u8 call expect8
+        0xFFFFu16 0xFFFEu16 0xFFFFu16 0xFFFFu16 call slt 0x01u8 call expect8
+        0xFFFFu16 0xFFFFu16 0xFFFFu16 0xFFFFu16 call slt 0x00u8 call expect8
+
+        // bitwise & shifts
+        0x1234u16 0x5678u16 0xFFFFu16 0x0000u16 call and 0x1234u16 0x0000u16 call expect32
+        0x1234u16 0x5678u16 0xF000u16 0x000Fu16 call or 0xF234u16 0x567Fu16 call expect32
+        0x1234u16 0x5678u16 0xFFFFu16 0x0000u16 call xor 0xEDCBu16 0x5678u16 call expect32
+        0x1234u16 0x5678u16 call not 0xEDCBu16 0xA987u16 call expect32
+        0x1234u16 0x5678u16 0x00u8 call lsh 0x1234u16 0x5678u16 call expect32
+        0x0000u16 0x8000u16 0x01u8 call lsh 0x0001u16 0x0000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x0Fu8 call lsh 0xE6F7u16 0x8000u16 call expect32
+        0x1234u16 0x5678u16 0x10u8 call lsh 0x5678u16 0x0000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x11u8 call lsh 0x9BDEu16 0x0000u16 call expect32
+        0x0000u16 0x0001u16 0x1Fu8 call lsh 0x8000u16 0x0000u16 call expect32
+        0xFFFFu16 0xFFFFu16 0x20u8 call lsh 0x0000u16 0x0000u16 call expect32
+        0x1234u16 0x5678u16 0x00u8 call ursh 0x1234u16 0x5678u16 call expect32
+        0x0001u16 0x0000u16 0x01u8 call ursh 0x0000u16 0x8000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x0Fu8 call ursh 0x0001u16 0x1357u16 call expect32
+        0x8000u16 0x5678u16 0x10u8 call ursh 0x0000u16 0x8000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x11u8 call ursh 0x0000u16 0x44D5u16 call expect32
+        0x8000u16 0x0000u16 0x1Fu8 call ursh 0x0000u16 0x0001u16 call expect32
+        0xFFFFu16 0xFFFFu16 0xFFu8 call ursh 0x0000u16 0x0000u16 call expect32
+        0x8000u16 0x0001u16 0x00u8 call srsh 0x8000u16 0x0001u16 call expect32
+        0x8001u16 0x0000u16 0x01u8 call srsh 0xC000u16 0x8000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x0Fu8 call srsh 0xFFFFu16 0x1357u16 call expect32
+        0x8000u16 0x5678u16 0x10u8 call srsh 0xFFFFu16 0x8000u16 call expect32
+        0x89ABu16 0xCDEFu16 0x11u8 call srsh 0xFFFFu16 0xC4D5u16 call expect32
+        0x8000u16 0x0000u16 0x1Fu8 call srsh 0xFFFFu16 0xFFFFu16 call expect32
+        0x8000u16 0x0000u16 0x20u8 call srsh 0xFFFFu16 0xFFFFu16 call expect32
+        0x7FFFu16 0xFFFFu16 0x20u8 call srsh 0x0000u16 0x0000u16 call expect32
+
+        // conversions & memory load/store
+        0x8000u16 call ufrom16 0x0000u16 0x8000u16 call expect32
+        0x7FFFu16 call sfrom16 0x0000u16 0x7FFFu16 call expect32
+        0x8000u16 call sfrom16 0xFFFFu16 0x8000u16 call expect32
+        @addr(test_val) call load 0x1234u16 0x5678u16 call expect32
+        0xABCDu16 0xEF01u16 @addr(test_val) call store
+        @addr(test_val) lda.2 @addr(test_val[2]) lda.2 0xABCDu16 0xEF01u16 call expect32
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

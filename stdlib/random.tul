@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Pseudorandom number generators: JSF-16 (8-byte state) and 16-bit LFSR.
+
+inline proc umod16(value: u16, bound: u16 -> rem: u16) {
+    div.2k mul.2 sub.2
+}
+
+// Initialize 8 writable bytes at addr from any 16-bit seed.
+pub proc jsf16_init(seed: u16, addr: u16 ->) {
+    sth.2
+    0x5EEDu16 sth.2kr sta.2
+    dup.2 sth.2kr 0x0002u16 add.2 sta.2
+    dup.2 sth.2kr 0x0004u16 add.2 sta.2
+    sth.2kr 0x0006u16 add.2 sta.2
+    0x14u8
+    loop {
+        sth.2kr call jsf16_next pop.2
+        0x01u8 sub dup if { continue }
+        break
+    }
+    pop pop.2r
+}
+
+// Advance the initialized JSF-16 state at addr and return a 16-bit value.
+pub proc jsf16_next(addr: u16 -> value: u16) {
+    sth.2
+    // e = a - rotl16(b, 13)
+    sth.2kr lda.2 sth.2kr 0x0002u16 add.2 lda.2
+    dup.2 @sft(13, 0) sft.2 swp.2 @sft(0, 3) sft.2 ora.2 sub.2
+    // a' = b xor rotl16(c, 8), d' = e + a'
+    sth.2kr 0x0002u16 add.2 lda.2 sth.2kr 0x0004u16 add.2 lda.2 swp eor.2
+    dup.2 sth.2kr sta.2
+    ovr.2 add.2 swp.2
+    // c' = d + e, b' = c + d (using old c and d)
+    sth.2kr 0x0006u16 add.2 lda.2 add.2
+    sth.2kr 0x0004u16 add.2 lda.2 sth.2kr 0x0006u16 add.2 lda.2 add.2
+    sth.2kr 0x0002u16 add.2 sta.2
+    sth.2kr 0x0004u16 add.2 sta.2
+    dup.2 sth.2r 0x0006u16 add.2 sta.2
+}
+
+// Advance the initialized state at addr and return an unbiased value < bound.
+// Requires bound != 0.
+pub proc jsf16_below(bound: u16, addr: u16 -> value: u16) {
+    sth.2
+    // Wrapped (-bound) mod bound == 65536 mod bound.
+    dup.2 0x0000u16 swp.2 sub.2 ovr.2 call umod16
+    loop {
+        sth.2kr call jsf16_next
+        ovr.2 lth.2k if {
+            pop.2 pop.2
+            continue
+        }
+        pop.2 nip.2 swp.2 call umod16 pop.2r
+        return
+    }
+}
+
+// Advance a nonzero 16-bit LFSR state; the updated state is also the output.
+pub proc lfsr16_next(state: u16 -> next: u16) {
+    dup.2 @sft(0, 1) sft.2 swp.2 0x0001u16 and.2 0xB400u16 mul.2 eor.2
+}
+
+// Advance a nonzero LFSR state and return (next_state, unbiased value < bound).
+// Requires state != 0 and bound != 0.
+pub proc lfsr16_below(bound: u16, state: u16 -> next: u16, value: u16) {
+    sth.2 0xFFFFu16 ovr.2 call umod16 sth.2r
+    loop {
+        call lfsr16_next
+        ovr.2 gth.2k if {
+            pop.2 nip.2 swp.2 ovr.2 0x0001u16 sub.2 swp.2 call umod16
+            return
+        }
+        pop.2
+    }
+}
+
+when TEST_STDLIB_RANDOM {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        jsf_guard_before: u8
+        jsf_state_a: [u8; 8]
+        jsf_guard_after: u8
+        jsf_state_b: [u8; 8]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    vector reset {
+        0xAAu8 @store(jsf_guard_before)
+        0x55u8 @store(jsf_guard_after)
+
+        // jsf16_init / jsf16_next
+        0x1234u16 @addr(jsf_state_a) call jsf16_init
+        @addr(jsf_state_a) lda.2 0x573Cu16 equ.2
+        (@addr(jsf_state_a) + 2u16) lda.2 0x42B0u16 equ.2 and
+        (@addr(jsf_state_a) + 4u16) lda.2 0xEC2Eu16 equ.2 and
+        (@addr(jsf_state_a) + 6u16) lda.2 0x272Bu16 equ.2 and call test_result
+
+        0x1234u16 @addr(jsf_state_b) call jsf16_init
+        @addr(jsf_state_a) call jsf16_next 0xBB42u16 call expect16
+        @addr(jsf_state_a) call jsf16_next 0x4C20u16 call expect16
+        @addr(jsf_state_b) call jsf16_next 0xBB42u16 call expect16
+        @addr(jsf_state_a) call jsf16_next 0x9E5Bu16 call expect16
+        @addr(jsf_state_b) call jsf16_next 0x4C20u16 call expect16
+        @load(jsf_guard_before) 0xAAu8 equ
+        @load(jsf_guard_after) 0x55u8 equ and call test_result
+
+        // jsf16_below
+        0x0000u16 @addr(jsf_state_a) call jsf16_init
+        0x8001u16 @addr(jsf_state_a) call jsf16_below 0x0876u16 call expect16
+        @addr(jsf_state_a) call jsf16_next 0xBF17u16 call expect16
+
+        0x0000u16 @addr(jsf_state_a) call jsf16_init
+        0xF361u16 @addr(jsf_state_a) call jsf16_below 0x0C9Fu16 call expect16
+
+        0x1234u16 @addr(jsf_state_a) call jsf16_init
+        0x0001u16 @addr(jsf_state_a) call jsf16_below 0x0000u16 call expect16
+        0x0100u16 @addr(jsf_state_a) call jsf16_below 0x0020u16 call expect16
+
+        0xFFFFu16 @addr(jsf_state_a) call jsf16_init
+        0xFFFFu16 @addr(jsf_state_a) call jsf16_below 0x09D1u16 call expect16
+
+        // lfsr16_next + full 65535-step period check
+        0x0001u16 call lfsr16_next dup.2 0xB400u16 call expect16
+        call lfsr16_next dup.2 0x5A00u16 call expect16
+        call lfsr16_next 0x2D00u16 call expect16
+
+        0xFFFFu16 0x0001u16
+        loop {
+            call lfsr16_next
+            dup.2 0x0001u16 equ.2 if {
+                pop.2 0x0001u16 equ.2 call test_result
+                break
+            }
+            swp.2 0x0001u16 sub.2 swp.2
+            ovr.2 0x0000u16 neq.2 if { continue }
+            pop.2 pop.2 0x00u8 call test_result
+            break
+        }
+
+        // lfsr16_below
+        0x8000u16 0x0002u16 call lfsr16_below
+        0x33FFu16 equ.2 sth 0xB400u16 equ.2 sth.r and call test_result
+
+        0x0006u16 0x0004u16 call lfsr16_below
+        0x0005u16 equ.2 sth 0xB400u16 equ.2 sth.r and call test_result
+
+        0x0001u16 0x0001u16 call lfsr16_below
+        0x0000u16 equ.2 sth 0xB400u16 equ.2 sth.r and call test_result
+
+        0xFFFFu16 0x97FFu16 call lfsr16_below
+        0xFFFEu16 equ.2 sth 0xFFFFu16 equ.2 sth.r and call test_result
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

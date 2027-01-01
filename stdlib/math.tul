@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 8-bit and 16-bit integer math library.
+// Signed values use two's complement.
+// Division by zero returns quotient 0 and the original dividend as remainder.
+// Signed division truncates toward zero; remainder follows the dividend's sign.
+// MIN_INT / -1 wraps with remainder 0.
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+proc neg_if8(a: u8, flag: u8 -> c: u8) {
+    if { 0x00u8 swp sub }
+}
+
+proc neg_if16(a: u16, flag: u8 -> c: u16) {
+    if { 0x0000u16 swp.2 sub.2 }
+}
+
+proc sat8(a: u16 -> c: u8) {
+    0xFF80u16 0x007Fu16 call sclamp16 nip
+}
+
+proc sat16(a: u16, b: u16, result: u16 -> c: u16) {
+    // Overflow when result sign differs from both input signs.
+    // For subtraction the caller passes !b.
+    dup.2 sth.2 eor.2 swp.2 sth.2kr eor.2 and.2
+    pop 0x80u8 and if {
+        0x8000u16 sth.2r @sft(0, 15) sft.2 sub.2
+    } else {
+        sth.2r
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Division and remainder
+// ---------------------------------------------------------------------------
+
+pub inline proc udiv8(a: u8, b: u8 -> q: u8) {
+    div
+}
+
+pub proc sdiv8(a: u8, b: u8 -> q: u8) {
+    call sdivmod8 pop
+}
+
+pub inline proc umod8(a: u8, b: u8 -> r: u8) {
+    div.k mul sub
+}
+
+pub proc smod8(a: u8, b: u8 -> r: u8) {
+    call sdivmod8 nip
+}
+
+pub proc udivmod8(a: u8, b: u8 -> q: u8, r: u8) {
+    div.k dup sth mul sub sth.r swp
+}
+
+pub proc sdivmod8(a: u8, b: u8 -> q: u8, r: u8) {
+    ovr @sft(0, 7) sft sth
+    dup @sft(0, 7) sft sth
+    call abs8 swp call abs8 swp call udivmod8
+    sth.r sth.r dup rot eor sth call neg_if8
+    swp sth.r call neg_if8 swp
+}
+
+pub inline proc udiv16(a: u16, b: u16 -> q: u16) {
+    div.2
+}
+
+pub proc sdiv16(a: u16, b: u16 -> q: u16) {
+    call sdivmod16 pop.2
+}
+
+pub inline proc umod16(a: u16, b: u16 -> r: u16) {
+    div.2k mul.2 sub.2
+}
+
+pub proc smod16(a: u16, b: u16 -> r: u16) {
+    call sdivmod16 nip.2
+}
+
+pub proc udivmod16(a: u16, b: u16 -> q: u16, r: u16) {
+    div.2k dup.2 sth.2 mul.2 sub.2 sth.2r swp.2
+}
+
+pub proc sdivmod16(a: u16, b: u16 -> q: u16, r: u16) {
+    ovr.2 @sft(0, 15) sft.2 nip sth
+    dup.2 @sft(0, 15) sft.2 nip sth
+    call abs16 swp.2 call abs16 swp.2 call udivmod16
+    sth.r sth.r dup rot eor sth call neg_if16
+    swp.2 sth.r call neg_if16 swp.2
+}
+
+// ---------------------------------------------------------------------------
+// Ordering and bounds (clamp requires lo <= hi)
+// ---------------------------------------------------------------------------
+
+pub inline proc ult8(a: u8, b: u8 -> flag: u8) {
+    lth
+}
+
+pub proc slt8(a: u8, b: u8 -> flag: u8) {
+    0x80u8 eor swp 0x80u8 eor gth
+}
+
+pub inline proc ugt8(a: u8, b: u8 -> flag: u8) {
+    gth
+}
+
+pub proc sgt8(a: u8, b: u8 -> flag: u8) {
+    swp tail slt8
+}
+
+pub proc umin8(a: u8, b: u8 -> m: u8) {
+    lth.k unless { nip return }
+    pop
+}
+
+pub proc smin8(a: u8, b: u8 -> m: u8) {
+    swp.k call slt8 unless { pop return }
+    nip
+}
+
+pub proc umax8(a: u8, b: u8 -> m: u8) {
+    gth.k unless { nip return }
+    pop
+}
+
+pub proc smax8(a: u8, b: u8 -> m: u8) {
+    swp.k call sgt8 unless { pop return }
+    nip
+}
+
+pub proc uclamp8(x: u8, lo: u8, hi: u8 -> y: u8) {
+    sth call umax8 sth.r tail umin8
+}
+
+pub proc sclamp8(x: u8, lo: u8, hi: u8 -> y: u8) {
+    sth call smax8 sth.r tail smin8
+}
+
+pub inline proc ult16(a: u16, b: u16 -> flag: u8) {
+    lth.2
+}
+
+pub proc slt16(a: u16, b: u16 -> flag: u8) {
+    0x8000u16 eor.2 swp.2 0x8000u16 eor.2 gth.2
+}
+
+pub inline proc ugt16(a: u16, b: u16 -> flag: u8) {
+    gth.2
+}
+
+pub proc sgt16(a: u16, b: u16 -> flag: u8) {
+    swp.2 tail slt16
+}
+
+pub proc umin16(a: u16, b: u16 -> m: u16) {
+    lth.2k unless { nip.2 return }
+    pop.2
+}
+
+pub proc smin16(a: u16, b: u16 -> m: u16) {
+    swp.2k call slt16 unless { pop.2 return }
+    nip.2
+}
+
+pub proc umax16(a: u16, b: u16 -> m: u16) {
+    gth.2k unless { nip.2 return }
+    pop.2
+}
+
+pub proc smax16(a: u16, b: u16 -> m: u16) {
+    swp.2k call sgt16 unless { pop.2 return }
+    nip.2
+}
+
+pub proc uclamp16(x: u16, lo: u16, hi: u16 -> y: u16) {
+    sth.2 call umax16 sth.2r tail umin16
+}
+
+pub proc sclamp16(x: u16, lo: u16, hi: u16 -> y: u16) {
+    sth.2 call smax16 sth.2r tail smin16
+}
+
+// ---------------------------------------------------------------------------
+// Magnitude, extension, and shifts
+// ---------------------------------------------------------------------------
+
+pub proc abs8(a: u8 -> mag: u8) {
+    dup @sft(0, 7) sft tail neg_if8
+}
+
+pub proc abs16(a: u16 -> mag: u16) {
+    dup.2 @sft(0, 15) sft.2 nip tail neg_if16
+}
+
+pub inline proc ufrom8(a: u8 -> c: u16) {
+    0x00u8 swp
+}
+
+pub proc sfrom8(a: u8 -> c: u16) {
+    dup @sft(0, 7) sft 0x00u8 swp sub swp
+}
+
+pub proc ursh8(a: u8, n: u8 -> c: u8) {
+    dup 0x08u8 lth unless {
+        pop pop 0x00u8
+        return
+    }
+    sft
+}
+
+pub proc srsh8(a: u8, n: u8 -> c: u8) {
+    ovr 0x80u8 and if {
+        swp 0xFFu8 eor swp call ursh8 0xFFu8 eor
+        return
+    }
+    tail ursh8
+}
+
+pub proc ursh16(a: u16, n: u8 -> c: u16) {
+    dup 0x10u8 lth unless {
+        pop pop.2 0x0000u16
+        return
+    }
+    sft.2
+}
+
+pub proc srsh16(a: u16, n: u8 -> c: u16) {
+    sth dup.2 pop 0x80u8 and if {
+        0xFFFFu16 eor.2 sth.r call ursh16 0xFFFFu16 eor.2
+        return
+    }
+    sth.r tail ursh16
+}
+
+// ---------------------------------------------------------------------------
+// Integer square root and powers
+// ---------------------------------------------------------------------------
+
+pub proc isqrt8(n: u8 -> root: u8) {
+    call ufrom8 call isqrt16 nip
+}
+
+pub proc isqrt16(n: u16 -> root: u16) {
+    sth.2 0x0000u16 0x0080u16
+    loop {
+        ora.2k dup.2k mul.2 sth.2kr gth.2 if {
+            pop.2
+        } else {
+            rot.2 pop.2 swp.2
+        }
+        @sft(0, 1) sft.2 ora.k if { continue }
+        break
+    }
+    pop.2 pop.2r
+}
+
+pub proc pow8(base: u8, exp: u8 -> power: u8) {
+    0x01u8 rot rot
+    loop {
+        dup unless { pop.2 return }
+        sth sth.kr 0x01u8 and if {
+            dup sth mul sth.r
+        }
+        dup mul sth.r @sft(0, 1) sft
+    }
+}
+
+pub proc pow16(base: u16, exp: u16 -> power: u16) {
+    0x0001u16 rot.2 rot.2
+    loop {
+        ora.k unless { pop.2 pop.2 return }
+        sth.2 sth.2kr 0x0001u16 and.2 ora if {
+            dup.2 sth.2 mul.2 sth.2r
+        }
+        dup.2 mul.2 sth.2r @sft(0, 1) sft.2
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Full-width products (32-bit results are high word first)
+// ---------------------------------------------------------------------------
+
+pub proc umul_wide8(a: u8, b: u8 -> product: u16) {
+    call ufrom8 sth.2 call ufrom8 sth.2r mul.2
+}
+
+pub proc smul_wide8(a: u8, b: u8 -> product: u16) {
+    call sfrom8 sth.2 call sfrom8 sth.2r mul.2
+}
+
+pub proc umul_wide16(a: u16, b: u16 -> ph: u16, pl: u16) {
+    zp {
+        a_hi: u8
+        a_lo: u8
+        b_hi: u8
+        b_lo: u8
+    }
+    @store(b_lo) @store(b_hi) @store(a_lo) @store(a_hi)
+    0x00u8 @load(a_lo) 0x00u8 @load(b_lo) mul.2 sth 0x00u8 swp
+    0x00u8 @load(a_hi) 0x00u8 @load(b_lo) mul.2 add.2
+    dup.2 pop sth nip 0x00u8 swp
+    0x00u8 @load(a_lo) 0x00u8 @load(b_hi) mul.2 add.2
+    swp sth 0x00u8 sth.r 0x00u8 sth.r add.2
+    0x00u8 @load(a_hi) 0x00u8 @load(b_hi) mul.2 add.2
+    sth.r rot rot swp.2
+}
+
+pub proc smul_wide16(a: u16, b: u16 -> ph: u16, pl: u16) {
+    dup.2 @sft(0, 15) sft.2 nip sth
+    ovr.2 @sft(0, 15) sft.2 nip sth.r eor sth
+    call abs16 swp.2 call abs16 swp.2 call umul_wide16
+    sth.r if {
+        0xFFFFu16 eor.2 swp.2 0xFFFFu16 eor.2 swp.2 inc.2
+        ora.k unless {
+            swp.2 inc.2 swp.2
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Saturating arithmetic
+// ---------------------------------------------------------------------------
+
+pub proc uadd_sat8(a: u8, b: u8 -> sum: u8) {
+    add.k dup sth rot lth nip if {
+        pop.r 0xFFu8
+        return
+    }
+    sth.r
+}
+
+pub proc sadd_sat8(a: u8, b: u8 -> sum: u8) {
+    call sfrom8 sth.2 call sfrom8 sth.2r add.2 tail sat8
+}
+
+pub proc usub_sat8(a: u8, b: u8 -> diff: u8) {
+    lth.k if {
+        pop.2 0x00u8
+        return
+    }
+    sub
+}
+
+pub proc ssub_sat8(a: u8, b: u8 -> diff: u8) {
+    call sfrom8 sth.2 call sfrom8 sth.2r sub.2 tail sat8
+}
+
+pub proc uadd_sat16(a: u16, b: u16 -> sum: u16) {
+    add.2k dup.2 sth.2 rot.2 lth.2 sth pop.2 sth.r if {
+        pop.2r 0xFFFFu16
+        return
+    }
+    sth.2r
+}
+
+pub proc sadd_sat16(a: u16, b: u16 -> sum: u16) {
+    add.2k tail sat16
+}
+
+pub proc usub_sat16(a: u16, b: u16 -> diff: u16) {
+    lth.2k if {
+        pop.2 pop.2 0x0000u16
+        return
+    }
+    sub.2
+}
+
+pub proc ssub_sat16(a: u16, b: u16 -> diff: u16) {
+    sub.2k swp.2 0xFFFFu16 eor.2 swp.2 tail sat16
+}
+
+when TEST_STDLIB_MATH {
+    zp {
+        failed: u8
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    proc expect32(ah: u16, al: u16, bh: u16, bl: u16 ->) {
+        rot.2 equ.2 sth equ.2 sth.r and tail test_result
+    }
+
+    vector reset {
+        // 8-bit division and remainder
+        0xFFu8 0x02u8 call udiv8 0x7Fu8 call expect8
+        0x11u8 0x00u8 call udiv8 0x00u8 call expect8
+        0xFFu8 0x02u8 call umod8 0x01u8 call expect8
+        0xFFu8 0x00u8 call umod8 0xFFu8 call expect8
+        0xFFu8 0x80u8 call udivmod8 0x017Fu16 call expect16
+        0x07u8 0x17u8 call udivmod8 0x0007u16 call expect16
+        0xFFu8 0x00u8 call udivmod8 0x00FFu16 call expect16
+        0xF9u8 0x03u8 call sdiv8 0xFEu8 call expect8
+        0xF9u8 0x03u8 call smod8 0xFFu8 call expect8
+        0xF9u8 0x03u8 call sdivmod8 0xFEFFu16 call expect16
+        0x07u8 0xFDu8 call sdivmod8 0xFE01u16 call expect16
+        0xF9u8 0xFDu8 call sdivmod8 0x02FFu16 call expect16
+        0x80u8 0xFFu8 call sdivmod8 0x8000u16 call expect16
+        0x80u8 0x80u8 call sdivmod8 0x0100u16 call expect16
+        0x07u8 0x80u8 call sdivmod8 0x0007u16 call expect16
+        0xF9u8 0x00u8 call sdivmod8 0x00F9u16 call expect16
+        0x00u8 0xFDu8 call sdivmod8 0x0000u16 call expect16
+
+        // 8-bit ordering and bounds
+        0x7Fu8 0x80u8 call ult8 0x01u8 call expect8
+        0x80u8 0x7Fu8 call ult8 0x00u8 call expect8
+        0xFFu8 0xFFu8 call ult8 0x00u8 call expect8
+        0x80u8 0x7Fu8 call ugt8 0x01u8 call expect8
+        0x7Fu8 0x80u8 call ugt8 0x00u8 call expect8
+        0xFFu8 0xFFu8 call ugt8 0x00u8 call expect8
+        0x80u8 0x7Fu8 call slt8 0x01u8 call expect8
+        0x7Fu8 0x80u8 call slt8 0x00u8 call expect8
+        0xFFu8 0xFFu8 call slt8 0x00u8 call expect8
+        0xFEu8 0xFFu8 call slt8 0x01u8 call expect8
+        0x7Fu8 0x80u8 call sgt8 0x01u8 call expect8
+        0x80u8 0x7Fu8 call sgt8 0x00u8 call expect8
+        0xFFu8 0xFFu8 call sgt8 0x00u8 call expect8
+        0xFFu8 0x02u8 call umin8 0x02u8 call expect8
+        0x02u8 0xFFu8 call umin8 0x02u8 call expect8
+        0xFFu8 0x02u8 call umax8 0xFFu8 call expect8
+        0x02u8 0xFFu8 call umax8 0xFFu8 call expect8
+        0x80u8 0x7Fu8 call smin8 0x80u8 call expect8
+        0x7Fu8 0x80u8 call smin8 0x80u8 call expect8
+        0x80u8 0x7Fu8 call smax8 0x7Fu8 call expect8
+        0x7Fu8 0x80u8 call smax8 0x7Fu8 call expect8
+        0x00u8 0x80u8 0xFEu8 call uclamp8 0x80u8 call expect8
+        0x80u8 0x80u8 0xFEu8 call uclamp8 0x80u8 call expect8
+        0x81u8 0x80u8 0xFEu8 call uclamp8 0x81u8 call expect8
+        0xFEu8 0x80u8 0xFEu8 call uclamp8 0xFEu8 call expect8
+        0xFFu8 0x80u8 0xFEu8 call uclamp8 0xFEu8 call expect8
+        0x00u8 0xFEu8 0xFEu8 call uclamp8 0xFEu8 call expect8
+        0x80u8 0xFDu8 0x03u8 call sclamp8 0xFDu8 call expect8
+        0xFDu8 0xFDu8 0x03u8 call sclamp8 0xFDu8 call expect8
+        0x00u8 0xFDu8 0x03u8 call sclamp8 0x00u8 call expect8
+        0x03u8 0xFDu8 0x03u8 call sclamp8 0x03u8 call expect8
+        0x7Fu8 0xFDu8 0x03u8 call sclamp8 0x03u8 call expect8
+        0x00u8 0x03u8 0x03u8 call sclamp8 0x03u8 call expect8
+
+        // 8-bit magnitude, extension, and shifts
+        0x80u8 call abs8 0x80u8 call expect8
+        0xFFu8 call abs8 0x01u8 call expect8
+        0x00u8 call abs8 0x00u8 call expect8
+        0x7Fu8 call abs8 0x7Fu8 call expect8
+        0xFFu8 call ufrom8 0x00FFu16 call expect16
+        0x80u8 call sfrom8 0xFF80u16 call expect16
+        0x7Fu8 call sfrom8 0x007Fu16 call expect16
+        0x85u8 0x00u8 call ursh8 0x85u8 call expect8
+        0x85u8 0x01u8 call ursh8 0x42u8 call expect8
+        0xFFu8 0x07u8 call ursh8 0x01u8 call expect8
+        0xFFu8 0x08u8 call ursh8 0x00u8 call expect8
+        0xFFu8 0xFFu8 call ursh8 0x00u8 call expect8
+        0x81u8 0x00u8 call srsh8 0x81u8 call expect8
+        0x81u8 0x01u8 call srsh8 0xC0u8 call expect8
+        0x80u8 0x07u8 call srsh8 0xFFu8 call expect8
+        0x80u8 0x08u8 call srsh8 0xFFu8 call expect8
+        0xFFu8 0xFFu8 call srsh8 0xFFu8 call expect8
+        0x7Fu8 0x01u8 call srsh8 0x3Fu8 call expect8
+        0x7Fu8 0xFFu8 call srsh8 0x00u8 call expect8
+
+        // 8-bit square root and powers
+        0x00u8 call isqrt8 0x00u8 call expect8
+        0x01u8 call isqrt8 0x01u8 call expect8
+        0x02u8 call isqrt8 0x01u8 call expect8
+        0x0Fu8 call isqrt8 0x03u8 call expect8
+        0x10u8 call isqrt8 0x04u8 call expect8
+        0x11u8 call isqrt8 0x04u8 call expect8
+        0xE0u8 call isqrt8 0x0Eu8 call expect8
+        0xE1u8 call isqrt8 0x0Fu8 call expect8
+        0xFFu8 call isqrt8 0x0Fu8 call expect8
+        0x00u8 0x00u8 call pow8 0x01u8 call expect8
+        0x00u8 0x09u8 call pow8 0x00u8 call expect8
+        0x03u8 0x01u8 call pow8 0x03u8 call expect8
+        0x03u8 0x04u8 call pow8 0x51u8 call expect8
+        0x03u8 0x05u8 call pow8 0xF3u8 call expect8
+        0xFDu8 0xFFu8 call pow8 0x55u8 call expect8
+        0x02u8 0x08u8 call pow8 0x00u8 call expect8
+
+        // 8-bit full-width products
+        0x00u8 0xFFu8 call umul_wide8 0x0000u16 call expect16
+        0xFFu8 0xFFu8 call umul_wide8 0xFE01u16 call expect16
+        0xFFu8 0x80u8 call umul_wide8 0x7F80u16 call expect16
+        0x5Du8 0x39u8 call umul_wide8 0x14B5u16 call expect16
+        0xFFu8 0xFFu8 call smul_wide8 0x0001u16 call expect16
+        0x80u8 0x80u8 call smul_wide8 0x4000u16 call expect16
+        0x7Fu8 0x80u8 call smul_wide8 0xC080u16 call expect16
+        0x80u8 0x02u8 call smul_wide8 0xFF00u16 call expect16
+        0x80u8 0x00u8 call smul_wide8 0x0000u16 call expect16
+        0x00u8 0xFFu8 call smul_wide8 0x0000u16 call expect16
+        0xFFu8 0x01u8 call smul_wide8 0xFFFFu16 call expect16
+
+        // 8-bit saturating arithmetic
+        0xFFu8 0x01u8 call uadd_sat8 0xFFu8 call expect8
+        0x01u8 0xFFu8 call uadd_sat8 0xFFu8 call expect8
+        0xFEu8 0x01u8 call uadd_sat8 0xFFu8 call expect8
+        0x01u8 0x02u8 call uadd_sat8 0x03u8 call expect8
+        0xFFu8 0x01u8 call usub_sat8 0xFEu8 call expect8
+        0x00u8 0xFFu8 call usub_sat8 0x00u8 call expect8
+        0x0Du8 0x0Du8 call usub_sat8 0x00u8 call expect8
+        0x7Fu8 0x01u8 call sadd_sat8 0x7Fu8 call expect8
+        0x80u8 0xFFu8 call sadd_sat8 0x80u8 call expect8
+        0x80u8 0x80u8 call sadd_sat8 0x80u8 call expect8
+        0x02u8 0x03u8 call sadd_sat8 0x05u8 call expect8
+        0x80u8 0x7Fu8 call sadd_sat8 0xFFu8 call expect8
+        0x7Fu8 0xFFu8 call ssub_sat8 0x7Fu8 call expect8
+        0x80u8 0x01u8 call ssub_sat8 0x80u8 call expect8
+        0x00u8 0x80u8 call ssub_sat8 0x7Fu8 call expect8
+        0xFFu8 0x80u8 call ssub_sat8 0x7Fu8 call expect8
+        0x80u8 0x80u8 call ssub_sat8 0x00u8 call expect8
+        0xFFu8 0x02u8 call ssub_sat8 0xFDu8 call expect8
+        0x00u8 0x7Fu8 call ssub_sat8 0x81u8 call expect8
+
+        // 16-bit division and remainder
+        0xFFFFu16 0x0002u16 call udiv16 0x7FFFu16 call expect16
+        0x0011u16 0x0000u16 call udiv16 0x0000u16 call expect16
+        0xFFFFu16 0x0002u16 call umod16 0x0001u16 call expect16
+        0xFFFFu16 0x0000u16 call umod16 0xFFFFu16 call expect16
+        0xFFFFu16 0x8000u16 call udivmod16 0x0001u16 0x7FFFu16 call expect32
+        0x0007u16 0x0017u16 call udivmod16 0x0000u16 0x0007u16 call expect32
+        0xFFFFu16 0x0000u16 call udivmod16 0x0000u16 0xFFFFu16 call expect32
+        0xFFF9u16 0x0003u16 call sdiv16 0xFFFEu16 call expect16
+        0xFFF9u16 0x0003u16 call smod16 0xFFFFu16 call expect16
+        0xFFF9u16 0x0003u16 call sdivmod16 0xFFFEu16 0xFFFFu16 call expect32
+        0x0007u16 0xFFFDu16 call sdivmod16 0xFFFEu16 0x0001u16 call expect32
+        0xFFF9u16 0xFFFDu16 call sdivmod16 0x0002u16 0xFFFFu16 call expect32
+        0x8000u16 0xFFFFu16 call sdivmod16 0x8000u16 0x0000u16 call expect32
+        0x8000u16 0x8000u16 call sdivmod16 0x0001u16 0x0000u16 call expect32
+        0x0007u16 0x8000u16 call sdivmod16 0x0000u16 0x0007u16 call expect32
+        0xFFF9u16 0x0000u16 call sdivmod16 0x0000u16 0xFFF9u16 call expect32
+        0x0000u16 0xFFFDu16 call sdivmod16 0x0000u16 0x0000u16 call expect32
+
+        // 16-bit ordering and bounds
+        0x7FFFu16 0x8000u16 call ult16 0x01u8 call expect8
+        0x8000u16 0x7FFFu16 call ult16 0x00u8 call expect8
+        0xFFFFu16 0xFFFFu16 call ult16 0x00u8 call expect8
+        0x8000u16 0x7FFFu16 call ugt16 0x01u8 call expect8
+        0x7FFFu16 0x8000u16 call ugt16 0x00u8 call expect8
+        0xFFFFu16 0xFFFFu16 call ugt16 0x00u8 call expect8
+        0x8000u16 0x7FFFu16 call slt16 0x01u8 call expect8
+        0x7FFFu16 0x8000u16 call slt16 0x00u8 call expect8
+        0xFFFFu16 0xFFFFu16 call slt16 0x00u8 call expect8
+        0xFFFEu16 0xFFFFu16 call slt16 0x01u8 call expect8
+        0x7FFFu16 0x8000u16 call sgt16 0x01u8 call expect8
+        0x8000u16 0x7FFFu16 call sgt16 0x00u8 call expect8
+        0xFFFFu16 0xFFFFu16 call sgt16 0x00u8 call expect8
+        0xFFFFu16 0x0002u16 call umin16 0x0002u16 call expect16
+        0x0002u16 0xFFFFu16 call umin16 0x0002u16 call expect16
+        0xFFFFu16 0x0002u16 call umax16 0xFFFFu16 call expect16
+        0x0002u16 0xFFFFu16 call umax16 0xFFFFu16 call expect16
+        0x8000u16 0x7FFFu16 call smin16 0x8000u16 call expect16
+        0x7FFFu16 0x8000u16 call smin16 0x8000u16 call expect16
+        0x8000u16 0x7FFFu16 call smax16 0x7FFFu16 call expect16
+        0x7FFFu16 0x8000u16 call smax16 0x7FFFu16 call expect16
+        0x0000u16 0x8000u16 0xFFFEu16 call uclamp16 0x8000u16 call expect16
+        0x8000u16 0x8000u16 0xFFFEu16 call uclamp16 0x8000u16 call expect16
+        0x8001u16 0x8000u16 0xFFFEu16 call uclamp16 0x8001u16 call expect16
+        0xFFFEu16 0x8000u16 0xFFFEu16 call uclamp16 0xFFFEu16 call expect16
+        0xFFFFu16 0x8000u16 0xFFFEu16 call uclamp16 0xFFFEu16 call expect16
+        0x0000u16 0xFFFEu16 0xFFFEu16 call uclamp16 0xFFFEu16 call expect16
+        0x8000u16 0xFFFDu16 0x0003u16 call sclamp16 0xFFFDu16 call expect16
+        0xFFFDu16 0xFFFDu16 0x0003u16 call sclamp16 0xFFFDu16 call expect16
+        0x0000u16 0xFFFDu16 0x0003u16 call sclamp16 0x0000u16 call expect16
+        0x0003u16 0xFFFDu16 0x0003u16 call sclamp16 0x0003u16 call expect16
+        0x7FFFu16 0xFFFDu16 0x0003u16 call sclamp16 0x0003u16 call expect16
+        0x0000u16 0x0003u16 0x0003u16 call sclamp16 0x0003u16 call expect16
+
+        // 16-bit magnitude, extension, and shifts
+        0x8000u16 call abs16 0x8000u16 call expect16
+        0xFFFFu16 call abs16 0x0001u16 call expect16
+        0x0000u16 call abs16 0x0000u16 call expect16
+        0x7FFFu16 call abs16 0x7FFFu16 call expect16
+        0x8005u16 0x00u8 call ursh16 0x8005u16 call expect16
+        0x8005u16 0x01u8 call ursh16 0x4002u16 call expect16
+        0xFFFFu16 0x0Fu8 call ursh16 0x0001u16 call expect16
+        0xFFFFu16 0x10u8 call ursh16 0x0000u16 call expect16
+        0xFFFFu16 0xFFu8 call ursh16 0x0000u16 call expect16
+        0x8001u16 0x00u8 call srsh16 0x8001u16 call expect16
+        0x8001u16 0x01u8 call srsh16 0xC000u16 call expect16
+        0x8000u16 0x0Fu8 call srsh16 0xFFFFu16 call expect16
+        0x8000u16 0x10u8 call srsh16 0xFFFFu16 call expect16
+        0xFFFFu16 0xFFu8 call srsh16 0xFFFFu16 call expect16
+        0x7FFFu16 0x01u8 call srsh16 0x3FFFu16 call expect16
+        0x7FFFu16 0xFFu8 call srsh16 0x0000u16 call expect16
+
+        // 16-bit square root and powers
+        0x0000u16 call isqrt16 0x0000u16 call expect16
+        0x0001u16 call isqrt16 0x0001u16 call expect16
+        0x0002u16 call isqrt16 0x0001u16 call expect16
+        0x000Fu16 call isqrt16 0x0003u16 call expect16
+        0x0010u16 call isqrt16 0x0004u16 call expect16
+        0x0011u16 call isqrt16 0x0004u16 call expect16
+        0xFE00u16 call isqrt16 0x00FEu16 call expect16
+        0xFE01u16 call isqrt16 0x00FFu16 call expect16
+        0xFFFFu16 call isqrt16 0x00FFu16 call expect16
+        0x0000u16 0x0000u16 call pow16 0x0001u16 call expect16
+        0x0000u16 0x0009u16 call pow16 0x0000u16 call expect16
+        0x0003u16 0x0001u16 call pow16 0x0003u16 call expect16
+        0x0003u16 0x0004u16 call pow16 0x0051u16 call expect16
+        0x0003u16 0x0005u16 call pow16 0x00F3u16 call expect16
+        0xFFFDu16 0xFFFFu16 call pow16 0x5555u16 call expect16
+        0x0002u16 0x0010u16 call pow16 0x0000u16 call expect16
+
+        // 16-bit full-width products
+        0x0000u16 0xFFFFu16 call umul_wide16 0x0000u16 0x0000u16 call expect32
+        0xFFFFu16 0xFFFFu16 call umul_wide16 0xFFFEu16 0x0001u16 call expect32
+        0xFFFFu16 0x8000u16 call umul_wide16 0x7FFFu16 0x8000u16 call expect32
+        0x1234u16 0xABCDu16 call umul_wide16 0x0C37u16 0x4FA4u16 call expect32
+        0xFFFFu16 0xFFFFu16 call smul_wide16 0x0000u16 0x0001u16 call expect32
+        0x8000u16 0x8000u16 call smul_wide16 0x4000u16 0x0000u16 call expect32
+        0x7FFFu16 0x8000u16 call smul_wide16 0xC000u16 0x8000u16 call expect32
+        0x8000u16 0x0002u16 call smul_wide16 0xFFFFu16 0x0000u16 call expect32
+        0x8000u16 0x0000u16 call smul_wide16 0x0000u16 0x0000u16 call expect32
+        0x0000u16 0xFFFFu16 call smul_wide16 0x0000u16 0x0000u16 call expect32
+        0xFFFFu16 0x0001u16 call smul_wide16 0xFFFFu16 0xFFFFu16 call expect32
+        0xFF00u16 0x0100u16 call smul_wide16 0xFFFFu16 0x0000u16 call expect32
+
+        // 16-bit saturating arithmetic
+        0xFFFFu16 0x0001u16 call uadd_sat16 0xFFFFu16 call expect16
+        0x0001u16 0xFFFFu16 call uadd_sat16 0xFFFFu16 call expect16
+        0xFFFEu16 0x0001u16 call uadd_sat16 0xFFFFu16 call expect16
+        0x0001u16 0x0002u16 call uadd_sat16 0x0003u16 call expect16
+        0xFFFFu16 0x0001u16 call usub_sat16 0xFFFEu16 call expect16
+        0x0000u16 0xFFFFu16 call usub_sat16 0x0000u16 call expect16
+        0x000Du16 0x000Du16 call usub_sat16 0x0000u16 call expect16
+        0x7FFFu16 0x0001u16 call sadd_sat16 0x7FFFu16 call expect16
+        0x8000u16 0xFFFFu16 call sadd_sat16 0x8000u16 call expect16
+        0x8000u16 0x8000u16 call sadd_sat16 0x8000u16 call expect16
+        0x0002u16 0x0003u16 call sadd_sat16 0x0005u16 call expect16
+        0x8000u16 0x7FFFu16 call sadd_sat16 0xFFFFu16 call expect16
+        0x7FFFu16 0xFFFFu16 call ssub_sat16 0x7FFFu16 call expect16
+        0x8000u16 0x0001u16 call ssub_sat16 0x8000u16 call expect16
+        0x0000u16 0x8000u16 call ssub_sat16 0x7FFFu16 call expect16
+        0xFFFFu16 0x8000u16 call ssub_sat16 0x7FFFu16 call expect16
+        0x8000u16 0x8000u16 call ssub_sat16 0x0000u16 call expect16
+        0xFFFFu16 0x0002u16 call ssub_sat16 0xFFFDu16 call expect16
+        0x0000u16 0x7FFFu16 call ssub_sat16 0x8001u16 call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

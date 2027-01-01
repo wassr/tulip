@@ -476,7 +476,17 @@ pub fn eval_value_builtin(
                 return None;
             };
             let target = resolve_addr_target(program, module, sp, env, addrs, diags)?;
-            let addr = addrs.symbol_addr(target)?;
+            let Some(addr) = addrs.symbol_addr(target) else {
+                diags.push(
+                    Diagnostic::error(format!(
+                        "unresolved address for '{}' (was it eliminated by --dce?)",
+                        sp.root.name.node
+                    ))
+                    .with_code("E0603")
+                    .with_label(b.span, "no address assigned"),
+                );
+                return None;
+            };
             Some(ConstVal {
                 value: addr as i128,
                 width: ValWidth::U16,
