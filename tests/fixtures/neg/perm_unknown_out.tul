@@ -1,0 +1,2 @@
+// expect-error: E0452
+vector reset { perm [a: u8] -> [b] }

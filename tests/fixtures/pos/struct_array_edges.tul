@@ -1,0 +1,59 @@
+// expect: stdout=1234
+// Tests dependency-ordered Pass-1 resolution (const before struct/device),
+// nested structs, 2D arrays with @elem, unordered struct literals, and omitted _pad.
+
+device System @ 0x00 {
+    vector: u16,
+    _pad: [u8; 13],
+    state: u8,
+}
+
+device Console @ 0x10 {
+    vector: u16,
+    _pad: [u8; 6],
+    write: u8,
+}
+
+const CONSOLE_WRITE: u8 = @port(Console.write)
+const PAIR_SZ: u16 = @sizeof(Pair)
+const GRID_LEN: u16 = 2
+
+struct Inner {
+    _pad: u8,
+    v: u8,
+}
+
+struct Pair {
+    a: Inner,
+    b: u8,
+}
+
+bss {
+    grid: [[u8; 2]; GRID_LEN]
+}
+
+rom {
+    p: Pair = { b: 2, a: { v: 1 } }
+}
+
+@assert(CONSOLE_WRITE == 0x18u8, "port resolution order failed")
+@assert(PAIR_SZ == 3u16, "sizeof resolution order failed")
+@assert(@offsetof(Pair, b) == 2u16, "offsetof failed")
+@assert(@len(grid) == 2u16, "len failed")
+
+proc put_digit(n: u8 -> ) {
+    '0' add @out(Console.write)
+}
+
+vector reset {
+    @load(p.a.v) call put_digit
+    @load(p.b) call put_digit
+
+    // Write via 2D @elem(grid[1][_]) with stride-1 elision
+    0x03u8 0x0000u16 @elem(grid[1][_]) sta
+    0x04u8 0x0001u16 @elem(grid[1][_]) sta
+    @load(grid[1][0]) call put_digit
+    @load(grid[1][1]) call put_digit
+
+    0x80u8 @out(System.state)
+}

@@ -1,0 +1,4 @@
+// expect-error: E0347
+struct Pair { x: u8, y: u8 }
+rom { p: Pair = { x: 1 } }
+vector reset {}

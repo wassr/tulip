@@ -1,0 +1,4 @@
+// expect-error: E0310
+struct A { b: B }
+struct B { a: A }
+vector reset {}

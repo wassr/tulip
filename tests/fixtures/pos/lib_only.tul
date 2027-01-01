@@ -1,0 +1,16 @@
+// Library module with no `vector reset`: valid for `tulip check`, rejected by `tulip asm`.
+
+pub const MAGIC: u16 = 0xCAFE
+
+pub struct Vec2 {
+    x: u16,
+    y: u16,
+}
+
+pub proc sum_u16(a: u16, b: u16 -> s: u16) {
+    add.2
+}
+
+pub inline proc zero_u8( -> z: u8) {
+    0x00u8
+}

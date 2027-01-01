@@ -1,0 +1,3 @@
+// expect-error: E0100
+rom { x: u8 }
+vector reset {}

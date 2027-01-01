@@ -1,0 +1,3 @@
+// expect-error: E0120
+import "cycle_b.tul" as b
+vector reset {}

@@ -1,0 +1,3 @@
+// expect-error: E0242
+const BAD: u8 = 10 / 0
+vector reset {}

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Varvara Screen example: sets a palette and draws a 1bpp icon sprite.
+// Assemble and run in a graphical environment:
+//   tulip asm examples/screen_sprite.tul -i stdlib -o screen_sprite.rom && uxn2 screen_sprite.rom
+
+import "varvara.tul" as v
+
+rom {
+    smile: [u8; _] = @icn(
+        "..####..",
+        ".#....#.",
+        "#.#..#.#",
+        "#......#",
+        "#.#..#.#",
+        "#..##..#",
+        ".#....#.",
+        "..####..",
+    )
+}
+
+vector reset {
+    0x0f08u16 @out(v::System.r)
+    0x0f04u16 @out(v::System.g)
+    0x0f02u16 @out(v::System.b)
+
+    0x0040u16 @out(v::Screen.x)
+    0x0040u16 @out(v::Screen.y)
+    @addr(smile) @out(v::Screen.addr)
+    0x01u8 @out(v::Screen.sprite)
+}

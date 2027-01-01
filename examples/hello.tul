@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Minimal hello world example for Tulip.
+// Assemble and run:
+//   tulip asm examples/hello.tul -i stdlib -o hello.rom && uxn2 hello.rom
+
+import "varvara.tul" as v
+
+rom {
+    greeting: [u8; _] = "Hello, world!\n\0"
+}
+
+proc print_zstr(addr: u16 ->) {
+    loop {
+        dup.2 lda
+        0x00u8 equ if { break }
+        dup.2 lda @out(v::Console.write)
+        inc.2
+    }
+    pop.2
+}
+
+vector reset {
+    @addr(greeting) call print_zstr
+    call v::halt
+}

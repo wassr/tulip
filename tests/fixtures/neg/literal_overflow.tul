@@ -1,0 +1,2 @@
+// expect-error: E0008
+vector reset { 999u8 pop }

@@ -1,0 +1,3 @@
+// expect-error: E0322
+device Bad @ 0xF8 { data: [u8; 16] }
+vector reset {}

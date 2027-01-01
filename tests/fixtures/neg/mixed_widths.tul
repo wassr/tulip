@@ -1,0 +1,3 @@
+// expect-error: E0241
+const BAD: u16 = 1u8 + 2u16
+vector reset {}

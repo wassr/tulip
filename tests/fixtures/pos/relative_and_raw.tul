@@ -1,0 +1,59 @@
+// expect: stdout=MNOPQR
+// Tests @rel, @rel.2, ldr, @raw, return-stack literals, @out.kr, @store.k, and rom @rel tables.
+
+device System @ 0x00 {
+    vector: u16,
+    _pad: [u8; 13],
+    state: u8,
+}
+
+device Console @ 0x10 {
+    vector: u16,
+    _pad: [u8; 6],
+    write: u8,
+}
+
+const CHAR_P: u8 = 'P'
+
+enum Letter : u8 {
+    Q = 0x51,
+}
+
+zp {
+    saved: u8
+}
+
+rom {
+    msg_byte: u8 = 'N'
+    rel_tbl: [u8; 1] = [@rel(msg_byte)]
+}
+
+proc read_rel( -> ch: u8) {
+    @rel('data) ldr
+    return
+    'data:
+    @raw('O')
+}
+
+vector reset {
+    // M: return-stack literal + sth.r back to WST
+    'M'.r sth.r @out(Console.write)
+
+    // N: @rel + ldr from rom? Use proc-local label read_rel for O, and @addr for N
+    @load(msg_byte) @out(Console.write)
+
+    // O: relative load via @rel('data) ldr
+    call read_rel @out(Console.write)
+
+    // P: CONST.r disambiguation (must NOT be treated as enum variant `r`)
+    CHAR_P.r sth.r @out(Console.write)
+
+    // Q: Enum.Variant.r
+    Letter.Q.r sth.r @out(Console.write)
+
+    // R: @store.k + @out.kr
+    'R' @store.k(saved)
+    sth @out.kr(Console.write) pop.r
+
+    0x80u8 @out(System.state)
+}

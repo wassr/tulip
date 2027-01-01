@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Demonstrates loops, conditionals, match, and printing numbers to Console.
+// Assemble and run:
+//   tulip asm examples/fizzbuzz.tul -i stdlib -o fizzbuzz.rom && uxn2 fizzbuzz.rom
+
+import "varvara.tul" as v
+
+const LIMIT: u8 = 15
+
+zp {
+    n: u8
+}
+
+rom {
+    fizz: [u8; _] = "Fizz\0"
+    buzz: [u8; _] = "Buzz\0"
+}
+
+proc print_zstr(addr: u16 ->) {
+    loop {
+        dup.2 lda
+        0x00u8 equ if { break }
+        dup.2 lda @out(v::Console.write)
+        inc.2
+    }
+    pop.2
+}
+
+proc print_u8(val: u8 ->) {
+    dup 10u8 lth if {
+        '0' add @out(v::Console.write)
+        return
+    }
+    // Two-digit decimal (10..99)
+    dup 10u8 div
+    dup '0' add @out(v::Console.write)
+    10u8 mul sub
+    '0' add @out(v::Console.write)
+}
+
+// Returns 1 if `a % b == 0`, else 0.
+proc divisible(a: u8, b: u8 -> flag: u8) {
+    div.k mul sub 0x00u8 equ
+}
+
+vector reset {
+    1u8 @store(n)
+    until { @load(n) LIMIT gth } {
+        @load(n) 15u8 call divisible if {
+            @addr(fizz) call print_zstr
+            @addr(buzz) call print_zstr
+        } elif { @load(n) 3u8 call divisible } {
+            @addr(fizz) call print_zstr
+        } elif { @load(n) 5u8 call divisible } {
+            @addr(buzz) call print_zstr
+        } else {
+            @load(n) call print_u8
+        }
+        '\n' @out(v::Console.write)
+        @load(n) 1u8 add @store(n)
+    }
+    call v::halt
+}

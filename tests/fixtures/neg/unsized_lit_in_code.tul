@@ -1,0 +1,2 @@
+// expect-error: E0420
+vector reset { 10 pop }

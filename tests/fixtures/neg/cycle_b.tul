@@ -1,0 +1,3 @@
+// helper: cycle
+import "cycle_a.tul" as a
+pub const X: u8 = 1

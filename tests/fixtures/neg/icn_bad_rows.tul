@@ -1,0 +1,8 @@
+// expect-error: E0352
+rom {
+    bad: [u8; _] = @icn(
+        "........",
+        "........",
+    )
+}
+vector reset {}

@@ -1,0 +1,3 @@
+// expect-error: E0443
+inline proc rec( -> ) { call rec }
+vector reset { call rec }

@@ -1,0 +1,47 @@
+// expect: stdout=HIJK
+// Tests hygienic inline proc expansion: private defining-module access,
+// repeated local labels & local slots, AST-level @addr const arg, and escaping break.
+
+import "inline_helper.tul" as h
+
+device System @ 0x00 {
+    vector: u16,
+    _pad: [u8; 13],
+    state: u8,
+}
+
+device Console @ 0x10 {
+    vector: u16,
+    _pad: [u8; 6],
+    write: u8,
+}
+
+proc target( -> ) {
+    'J' @out(Console.write)
+}
+
+inline proc call_by_addr[const fn_addr: u16]( -> ) {
+    fn_addr jsr.2
+}
+
+inline proc maybe_break(flag: u8 -> ) {
+    0x01u8 equ if { break }
+}
+
+vector reset {
+    // H, I: two expansions of inline proc with same local label & local zp slot
+    'H' call h::write_via_local
+    'I' call h::write_via_local
+
+    // J: pass Pass-2 @addr(target) as inline proc const argument
+    call call_by_addr[@addr(target)]
+
+    // K: break inside inline proc acts on enclosing loop
+    loop {
+        0x01u8 call maybe_break
+        'X' @out(Console.write)
+    }
+    'K' @out(Console.write)
+
+    0x80u8 @out(System.state)
+}

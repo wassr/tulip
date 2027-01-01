@@ -1,0 +1,15 @@
+// Helper module for inline_hygiene.tul
+
+device PrivateConsole @ 0x10 {
+    vector: u16,
+    _pad: [u8; 6],
+    write: u8,
+}
+
+pub inline proc write_via_local(ch: u8 -> ) {
+    zp { tmp: u8 }
+    @store(tmp)
+    jmi 'go
+    'go:
+    @load(tmp) @out(PrivateConsole.write)
+}

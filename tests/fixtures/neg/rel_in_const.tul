@@ -1,0 +1,3 @@
+// expect-error: E0210
+const OFF: u8 = @rel(reset)
+vector reset {}

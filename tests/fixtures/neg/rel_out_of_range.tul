@@ -1,0 +1,6 @@
+// expect-error: E0604
+rom {
+    big: [u8; 140] = [0; 140]
+    after: u8 = 1
+}
+vector reset { @rel(after) ldr brk }

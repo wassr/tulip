@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Demonstrates structs, enums, arrays, @elem, inline proc, and perm.
+// Assemble and run:
+//   tulip asm examples/entities.tul -i stdlib -o entities.rom && uxn2 entities.rom
+
+import "varvara.tul" as v
+
+enum State: u8 {
+    Idle = 0,
+    Active,
+    Done,
+}
+
+struct Entity {
+    _pad: u8,
+    hp: u8,
+    state: State,
+}
+
+const COUNT: u16 = 3
+
+bss {
+    entities: [Entity; COUNT]
+}
+
+rom {
+    header: [u8; _] = "Entity HP:\n\0"
+    sep: [u8; _] = ": \0"
+}
+
+@assert(@sizeof(Entity) == 3u16, "Entity must be 3 bytes")
+@assert(@offsetof(Entity, hp) == 1u16, "hp must be at offset 1")
+
+proc print_zstr(addr: u16 ->) {
+    loop {
+        dup.2 lda
+        0x00u8 equ if { break }
+        dup.2 lda @out(v::Console.write)
+        inc.2
+    }
+    pop.2
+}
+
+inline proc set_hp[const index: u16](hp: u8 ->) {
+    index @elem(entities[_].hp) sta
+}
+
+proc show_state(s: State -> ch: u8) {
+    match {
+        State.Idle => { 'I' }
+        State.Active => { 'A' }
+        State.Done => { 'D' }
+        _ => { '?' }
+    }
+}
+
+proc print_entity(index: u16 ->) {
+    dup.2 nip '0' add @out(v::Console.write)
+    @addr(sep) call print_zstr
+    dup.2 @elem(entities[_].hp) lda '0' add @out(v::Console.write)
+    ' ' @out(v::Console.write)
+    @elem(entities[_].state) lda call show_state @out(v::Console.write)
+    '\n' @out(v::Console.write)
+}
+
+vector reset {
+    3u8 call set_hp[0]
+    7u8 call set_hp[1]
+    5u8 call set_hp[2]
+
+    State.Active @store(entities[0].state)
+    State.Done @store(entities[1].state)
+    State.Idle @store(entities[2].state)
+
+    @addr(header) call print_zstr
+
+    0x0000u16
+    until { dup.2 COUNT equ.2 } {
+        dup.2 call print_entity
+        inc.2
+    }
+    pop.2
+
+    call v::halt
+}

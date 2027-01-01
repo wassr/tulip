@@ -1,0 +1,3 @@
+// expect-error: E0006
+rom { bad: [u8; _] = "\xZZ" }
+vector reset {}

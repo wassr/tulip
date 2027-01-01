@@ -1,0 +1,4 @@
+// expect-error: E0503
+zp { a: u16 }
+zp @ 0x01 { b: u8 }
+vector reset {}

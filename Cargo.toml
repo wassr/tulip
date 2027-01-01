@@ -1,0 +1,17 @@
+[package]
+name = "tulip"
+version = "0.1.0"
+edition = "2024"
+description = "Assembler for the Tulip language targeting the Uxn virtual machine"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+repository = "https://github.com/wassr/tulip"
+keywords = ["uxn", "uxntal", "assembler", "compiler"]
+categories = ["compilers", "command-line-utilities"]
+
+[dependencies]
+ariadne = "0.6"
+clap = { version = "4", features = ["derive", "color"] }
+
+[lints.rust]
+unsafe_code = "forbid"

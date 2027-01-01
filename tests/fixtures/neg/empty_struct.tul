@@ -1,0 +1,3 @@
+// expect-error: E0314
+struct Empty {}
+vector reset {}

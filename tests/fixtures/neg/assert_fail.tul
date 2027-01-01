@@ -1,0 +1,3 @@
+// expect-error: E0600
+@assert(1 == 2, "budget failed")
+vector reset {}

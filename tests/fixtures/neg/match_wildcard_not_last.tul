@@ -1,0 +1,7 @@
+// expect-error: E0430
+vector reset {
+    0x01u8 match {
+        _ => {}
+        0x01u8 => {}
+    }
+}

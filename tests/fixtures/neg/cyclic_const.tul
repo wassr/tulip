@@ -1,0 +1,4 @@
+// expect-error: E0310
+const A: u8 = B
+const B: u8 = A
+vector reset {}

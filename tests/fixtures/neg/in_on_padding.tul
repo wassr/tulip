@@ -1,0 +1,3 @@
+// expect-error: E0461
+device Dev @ 0x20 { pad: [u8; 4] }
+vector reset { @in(Dev.pad) }

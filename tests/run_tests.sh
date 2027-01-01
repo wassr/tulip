@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# End-to-end test runner for Tulip positive and negative fixtures.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TULIP="$ROOT/target/debug/tulip"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+cargo build --offline --manifest-path "$ROOT/Cargo.toml" >/dev/null
+
+pass=0
+fail=0
+skip=0
+
+has_uxn2=0
+if command -v uxn2 >/dev/null 2>&1; then
+    has_uxn2=1
+fi
+
+echo "== Positive fixtures =="
+for file in "$ROOT"/tests/fixtures/pos/*.tul; do
+    first="$(head -n 1 "$file")"
+    name="$(basename "$file" .tul)"
+    if [[ "$first" == "// expect: stdout="* ]]; then
+        expected="${first#// expect: stdout=}"
+        out_rom="$TMP/$name.rom"
+        if ! "$TULIP" asm "$file" -o "$out_rom" -s --color never >"$TMP/$name.out" 2>"$TMP/$name.err"; then
+            echo "FAIL [pos] $name (assembly failed)"
+            cat "$TMP/$name.err"
+            fail=$((fail + 1))
+            continue
+        fi
+        if [[ ! -s "$out_rom.sym" ]]; then
+            echo "FAIL [pos] $name (missing or empty .sym)"
+            fail=$((fail + 1))
+            continue
+        fi
+        if [[ "$has_uxn2" -eq 1 ]]; then
+            actual="$(uxn2 "$out_rom")"
+            if [[ "$actual" != "$expected" ]]; then
+                echo "FAIL [pos] $name (expected '$expected', got '$actual')"
+                fail=$((fail + 1))
+                continue
+            fi
+        else
+            skip=$((skip + 1))
+        fi
+        echo "PASS [pos] $name"
+        pass=$((pass + 1))
+    fi
+done
+
+echo "== Check & warning flags =="
+if "$TULIP" check "$ROOT/tests/fixtures/pos/lib_only.tul" --color never 2>"$TMP/check.err"; then
+    echo "PASS [check] lib_only"
+    pass=$((pass + 1))
+else
+    echo "FAIL [check] lib_only"
+    cat "$TMP/check.err"
+    fail=$((fail + 1))
+fi
+
+if (cd "$TMP" && "$TULIP" asm "$ROOT/tests/fixtures/pos/warnings_device.tul" -w as-error --quiet); then
+    echo "FAIL [warn] expected -w as-error to fail"
+    fail=$((fail + 1))
+else
+    echo "PASS [warn] as-error fails quietly"
+    pass=$((pass + 1))
+fi
+
+if (cd "$TMP" && "$TULIP" asm "$ROOT/tests/fixtures/pos/warnings_device.tul" -w no-device-overlap,no-device-size,as-error -o "$TMP/nowarn.rom" 2>"$TMP/nowarn.err"); then
+    if [[ -s "$TMP/nowarn.err" ]]; then
+        echo "FAIL [warn] expected suppressed warnings to emit nothing"
+        cat "$TMP/nowarn.err"
+        fail=$((fail + 1))
+    else
+        echo "PASS [warn] suppressed cleanly"
+        pass=$((pass + 1))
+    fi
+else
+    echo "FAIL [warn] suppressed run failed"
+    cat "$TMP/nowarn.err"
+    fail=$((fail + 1))
+fi
+
+echo "== Negative fixtures =="
+for file in "$ROOT"/tests/fixtures/neg/*.tul; do
+    first="$(head -n 1 "$file")"
+    name="$(basename "$file" .tul)"
+    if [[ "$first" != "// expect-error:"* ]]; then
+        continue
+    fi
+    code="${first#// expect-error: }"
+    if (cd "$TMP" && "$TULIP" asm "$file" --color never >"$TMP/$name.out" 2>"$TMP/$name.err"); then
+        echo "FAIL [neg] $name (unexpectedly succeeded, expected $code)"
+        fail=$((fail + 1))
+        continue
+    fi
+    if ! grep -q "$code" "$TMP/$name.err"; then
+        echo "FAIL [neg] $name (missing code $code in stderr)"
+        cat "$TMP/$name.err"
+        fail=$((fail + 1))
+        continue
+    fi
+    echo "PASS [neg] $name ($code)"
+    pass=$((pass + 1))
+done
+
+echo "== Stdlib & examples =="
+if "$TULIP" check "$ROOT/stdlib/varvara.tul" --color never 2>"$TMP/stdlib.err"; then
+    echo "PASS [check] stdlib/varvara.tul"
+    pass=$((pass + 1))
+else
+    echo "FAIL [check] stdlib/varvara.tul"
+    cat "$TMP/stdlib.err"
+    fail=$((fail + 1))
+fi
+
+for ex in hello fizzbuzz entities; do
+    out_rom="$TMP/ex_$ex.rom"
+    if "$TULIP" asm "$ROOT/examples/$ex.tul" -i "$ROOT/stdlib" -o "$out_rom" --color never 2>"$TMP/ex_$ex.err"; then
+        if [[ "$has_uxn2" -eq 1 ]]; then
+            uxn2 "$out_rom" >"$TMP/ex_$ex.out"
+            case "$ex" in
+                hello)    expected="Hello, world!" ;;
+                fizzbuzz) expected="1" ;;
+                entities) expected="Entity HP:" ;;
+            esac
+            if head -n 1 "$TMP/ex_$ex.out" | grep -qx "$expected"; then
+                echo "PASS [example] $ex"
+                pass=$((pass + 1))
+            else
+                echo "FAIL [example] $ex (unexpected stdout)"
+                cat "$TMP/ex_$ex.out"
+                fail=$((fail + 1))
+            fi
+        else
+            echo "PASS [example] $ex (assembled)"
+            pass=$((pass + 1))
+        fi
+    else
+        echo "FAIL [example] $ex (assembly failed)"
+        cat "$TMP/ex_$ex.err"
+        fail=$((fail + 1))
+    fi
+done
+
+if "$TULIP" asm "$ROOT/examples/screen_sprite.tul" -i "$ROOT/stdlib" -o "$TMP/ex_screen.rom" --color never 2>"$TMP/ex_screen.err"; then
+    echo "PASS [example] screen_sprite (assembled)"
+    pass=$((pass + 1))
+else
+    echo "FAIL [example] screen_sprite"
+    cat "$TMP/ex_screen.err"
+    fail=$((fail + 1))
+fi
+
+echo "== Summary: $pass passed, $fail failed, $skip skipped (uxn2) =="
+[[ "$fail" -eq 0 ]]

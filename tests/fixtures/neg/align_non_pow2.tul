@@ -1,0 +1,6 @@
+// expect-error: E0330
+bss {
+    @align(3)
+    bad: [u8; 4]
+}
+vector reset {}

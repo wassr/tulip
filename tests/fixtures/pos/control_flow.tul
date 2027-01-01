@@ -1,0 +1,90 @@
+// expect: stdout=ABCDEFG
+// Tests if/elif/else, unless/else, while, until, loop, break, continue,
+// match without wildcard, match.2 multi-pattern, and trailing-label peephole guard.
+
+device System @ 0x00 {
+    vector: u16,
+    _pad: [u8; 13],
+    state: u8,
+}
+
+device Console @ 0x10 {
+    vector: u16,
+    _pad: [u8; 6],
+    write: u8,
+}
+
+zp {
+    i: u8
+}
+
+proc put_digit_check(v: u8 -> ch: u8) {
+    // Match WITHOUT wildcard: final pattern arm must jump over mismatch POP.
+    match {
+        0x01u8 => { 'A' }
+        0x02u8 => { 'B' }
+    }
+}
+
+proc match_short(v: u16 -> ch: u8) {
+    match.2 {
+        0x0010u16, 0x0020u16 => { 'C' }
+        0x0030u16            => { 'D' }
+        _                    => { '?' }
+    }
+}
+
+vector reset {
+    // A: match without wildcard (first arm)
+    0x01u8 call put_digit_check @out(Console.write)
+    // B: match without wildcard (final arm - exercises jump over mismatch POP)
+    0x02u8 call put_digit_check @out(Console.write)
+    // C: match.2 multi-pattern arm
+    0x0020u16 call match_short @out(Console.write)
+
+    // D: if/elif/else taking elif arm
+    0x00u8
+    if {
+        'X'
+    } elif {
+        0x01u8 0x01u8 equ
+        // Trailing label inhibits comparison-inversion peephole safely
+        'cond_end:
+    } {
+        'D'
+    } else {
+        'Z'
+    }
+    @out(Console.write)
+
+    // E: unless/else
+    0x00u8 unless {
+        'E'
+    } else {
+        '?'
+    }
+    @out(Console.write)
+
+    // F: loop with continue and break
+    0x00u8 @store(i)
+    loop {
+        @load(i) 0x01u8 add @store(i)
+        @load(i) 0x03u8 lth if { continue }
+        @load(i) 0x03u8 equ if { break }
+    }
+    @load(i) 0x03u8 equ if { 'F' } else { '?' }
+    @out(Console.write)
+
+    // G: while loop + until loop
+    0x00u8 @store(i)
+    while { @load(i) 0x02u8 neq } {
+        @load(i) 0x01u8 add @store(i)
+    }
+    until { @load(i) 0x05u8 equ } {
+        @load(i) 0x01u8 add @store(i)
+    }
+    @load(i) 0x05u8 equ if { 'G' } else { '?' }
+    @out(Console.write)
+
+    0x80u8 @out(System.state)
+}

@@ -1,0 +1,3 @@
+// expect-error: E0204
+import "priv_mod.tul" as p
+vector reset { p::SECRET pop }

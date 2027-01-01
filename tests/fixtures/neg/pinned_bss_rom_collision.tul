@@ -1,0 +1,3 @@
+// expect-error: E0507
+bss @ 0x0100 { overlap_rom: [u8; 16] }
+vector reset { brk }

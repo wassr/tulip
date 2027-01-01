@@ -1,0 +1,2 @@
+// helper: private symbol
+const SECRET: u8 = 42

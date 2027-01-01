@@ -1,0 +1,13 @@
+// Intentionally triggers W0001 (device size > 16) and W0002 (device overlap).
+
+device WideDev @ 0x20 {
+    data: [u8; 20],
+}
+
+device AliasDev @ 0x20 {
+    first: u8,
+}
+
+vector reset {
+    brk
+}

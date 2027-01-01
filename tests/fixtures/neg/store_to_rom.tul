@@ -1,0 +1,3 @@
+// expect-error: E0462
+rom { x: u8 = 1 }
+vector reset { 0x02u8 @store(x) }
