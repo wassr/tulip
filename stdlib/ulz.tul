@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ULZ lossless compression codec (Uxn/Varvara format).
+//
+// Command stream:
+//   0xxxxxxx                     LIT:  copy (c + 1) raw literal bytes (1..=128)
+//   10xxxxxx off                 CPY1: copy (c & 0x3F) + 4 bytes from dst - (off + 1)
+//   11xxxxxx len_lo off          CPY2: copy (((c & 0x3F) << 8) | len_lo) + 4 bytes
+//                                      from dst - (off + 1)
+//
+// Copy operations run byte-by-byte forward so overlapping offsets (e.g. off == 0)
+// repeat the preceding pattern.
+
+// Decompress src_len bytes from src into dst. Returns number of bytes written.
+pub proc decode(src: u16, src_len: u16, dst: u16 -> out_len: u16) {
+    zp {
+        s_ptr: u16
+        s_end: u16
+        d_ptr: u16
+        d_start: u16
+        cpy_ptr: u16
+        count: u16
+    }
+    dup.2 @store(d_ptr) @store(d_start)
+    ovr.2 add.2 @store(s_end)
+    @store(s_ptr)
+
+    loop {
+        @load(s_ptr) @load(s_end) lth.2 unless { break }
+        @load(s_ptr) lda
+        @load(s_ptr) inc.2 @store(s_ptr)
+
+        dup 0x80u8 and if {
+            // CPY1 or CPY2
+            dup 0x40u8 and if {
+                0x3Fu8 and
+                @load(s_ptr) lda
+                @load(s_ptr) inc.2 @store(s_ptr)
+            } else {
+                0x3Fu8 and 0x00u8 swp
+            }
+            0x0004u16 add.2 @store(count)
+
+            @load(s_ptr) lda
+            @load(s_ptr) inc.2 @store(s_ptr)
+            0x00u8 swp inc.2
+            @load(d_ptr) swp.2 sub.2 @store(cpy_ptr)
+
+            loop {
+                @load(count) ora unless { break }
+                @load(cpy_ptr) lda @load(d_ptr) sta
+                @load(cpy_ptr) inc.2 @store(cpy_ptr)
+                @load(d_ptr) inc.2 @store(d_ptr)
+                @load(count) 0x0001u16 sub.2 @store(count)
+            }
+        } else {
+            // LIT: copy (cmd + 1) bytes
+            0x00u8 swp inc.2 @store(count)
+            loop {
+                @load(count) ora unless { break }
+                @load(s_ptr) lda @load(d_ptr) sta
+                @load(s_ptr) inc.2 @store(s_ptr)
+                @load(d_ptr) inc.2 @store(d_ptr)
+                @load(count) 0x0001u16 sub.2 @store(count)
+            }
+        }
+    }
+
+    @load(d_ptr) @load(d_start) sub.2
+}
+
+// Emit any buffered literal run [lit_start, s_ptr) into dst.
+// Assumes dst is updated in the caller via zp slots? Keep encoder self-contained below.
+
+// Compress src_len bytes from src into dst using a greedy 256-byte window.
+// Returns number of compressed bytes written.
+pub proc encode(src: u16, src_len: u16, dst: u16 -> out_len: u16) {
+    zp {
+        s_start: u16
+        s_ptr: u16
+        s_end: u16
+        d_start: u16
+        d_ptr: u16
+        lit_start: u16
+        lit_len: u16
+        best_len: u16
+        best_off: u8
+        cand: u16
+        cand_end: u16
+        mlen: u16
+        max_len: u16
+        off_idx: u16
+    }
+    dup.2 @store(d_start) @store(d_ptr)
+    ovr.2 add.2 @store(s_end)
+    dup.2 dup.2 @store(s_start) @store(s_ptr) @store(lit_start)
+    0x0000u16 @store(lit_len)
+
+    loop {
+        @load(s_ptr) @load(s_end) lth.2 unless { break }
+
+        // Compute max match length remaining (capped at 16387 = 0x3FFF + 4).
+        @load(s_end) @load(s_ptr) sub.2
+        dup.2 0x4003u16 gth.2 if {
+            pop.2 0x4003u16
+        }
+        @store(max_len)
+
+        0x0000u16 @store(best_len)
+        @load(max_len) 0x0003u16 gth.2 if {
+            // Search backward up to 256 bytes for longest match >= 4.
+            0x0001u16 @store(off_idx)
+            loop {
+                @load(off_idx) 0x0101u16 lth.2 unless { break }
+                @load(s_ptr) @load(s_start) sub.2 @load(off_idx) lth.2 if { break }
+                @load(s_ptr) @load(off_idx) sub.2 @store(cand)
+
+                0x0000u16 @store(mlen)
+                loop {
+                    @load(mlen) @load(max_len) lth.2 unless { break }
+                    @load(cand) @load(mlen) add.2 lda
+                    @load(s_ptr) @load(mlen) add.2 lda
+                    neq if { break }
+                    @load(mlen) inc.2 @store(mlen)
+                }
+
+                @load(mlen) @load(best_len) gth.2 if {
+                    @load(mlen) @store(best_len)
+                    @load(off_idx) 0x0001u16 sub.2 nip @store(best_off)
+                }
+                @load(off_idx) inc.2 @store(off_idx)
+            }
+        }
+
+        @load(best_len) 0x0003u16 gth.2 if {
+            // Flush pending literals first.
+            loop {
+                @load(lit_len) ora unless { break }
+                @load(lit_len) dup.2 0x0080u16 gth.2 if { pop.2 0x0080u16 }
+                @store(cand_end) // chunk size (1..128)
+                @load(cand_end) nip 0x01u8 sub @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+                @load(cand_end) @store(mlen)
+                loop {
+                    @load(mlen) ora unless { break }
+                    @load(lit_start) lda @load(d_ptr) sta
+                    @load(lit_start) inc.2 @store(lit_start)
+                    @load(d_ptr) inc.2 @store(d_ptr)
+                    @load(mlen) 0x0001u16 sub.2 @store(mlen)
+                }
+                @load(lit_len) @load(cand_end) sub.2 @store(lit_len)
+            }
+
+            // Emit CPY1 (len 4..67) or CPY2 (len 68..16387).
+            @load(best_len) 0x0004u16 sub.2
+            dup.2 0x0040u16 lth.2 if {
+                nip 0x80u8 ora @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+            } else {
+                dup.2 swp 0xC0u8 ora @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+                nip @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+            }
+            @load(best_off) @load(d_ptr) sta
+            @load(d_ptr) inc.2 @store(d_ptr)
+
+            @load(s_ptr) @load(best_len) add.2 @store(s_ptr)
+            @load(s_ptr) @store(lit_start)
+        } else {
+            @load(s_ptr) inc.2 @store(s_ptr)
+            @load(lit_len) inc.2 @store(lit_len)
+        }
+    }
+
+    // Flush trailing literals.
+    loop {
+        @load(lit_len) ora unless { break }
+        @load(lit_len) dup.2 0x0080u16 gth.2 if { pop.2 0x0080u16 }
+        @store(cand_end)
+        @load(cand_end) nip 0x01u8 sub @load(d_ptr) sta
+        @load(d_ptr) inc.2 @store(d_ptr)
+        @load(cand_end) @store(mlen)
+        loop {
+            @load(mlen) ora unless { break }
+            @load(lit_start) lda @load(d_ptr) sta
+            @load(lit_start) inc.2 @store(lit_start)
+            @load(d_ptr) inc.2 @store(d_ptr)
+            @load(mlen) 0x0001u16 sub.2 @store(mlen)
+        }
+        @load(lit_len) @load(cand_end) sub.2 @store(lit_len)
+    }
+
+    @load(d_ptr) @load(d_start) sub.2
+}
+
+when TEST_STDLIB_ULZ {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        enc_buf: [u8; 256]
+        dec_buf: [u8; 256]
+        run_src: [u8; 96]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        sample: [u8; _] = "ABCDABCDABCDABCD!xyz!ABCDABCDABCD"
+        // Hand-encoded: LIT 1 'A', CPY1 len=5 (0x01) off=0 (repeats 'A' 5 times -> "AAAAAA")
+        vec_rle: [u8; 4] = [0x00, 'A', 0x81, 0x00]
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    proc same_bytes(a: u16, b: u16, len: u16 -> flag: u8) {
+        zp {
+            pa: u16
+            pb: u16
+            left: u16
+        }
+        @store(left) @store(pb) @store(pa)
+        loop {
+            @load(left) ora unless { 0x01u8 return }
+            @load(pa) lda @load(pb) lda neq if { 0x00u8 return }
+            @load(pa) inc.2 @store(pa)
+            @load(pb) inc.2 @store(pb)
+            @load(left) 0x0001u16 sub.2 @store(left)
+        }
+    }
+
+    vector reset {
+        // 1. Canonical overlapping CPY1 vector -> "AAAAAA"
+        @addr(vec_rle) 0x0004u16 @addr(dec_buf) call decode 0x0006u16 call expect16
+        @load(dec_buf[0]) 'A' call expect8
+        @load(dec_buf[5]) 'A' call expect8
+
+        // 2. Round-trip repeating text (exercises LIT + CPY1)
+        @addr(sample) @sizeof(sample) @addr(enc_buf) call encode
+        dup.2 @sizeof(sample) lth.2 call test_result
+        sth.2 @addr(enc_buf) sth.2r @addr(dec_buf) call decode @sizeof(sample) call expect16
+        @addr(sample) @addr(dec_buf) @sizeof(sample) call same_bytes 0x01u8 call expect8
+
+        // 3. Round-trip 96-byte run of 'Z' (exercises CPY2!)
+        0x0000u16
+        loop {
+            dup.2 0x0060u16 lth.2 unless { break }
+            dup.2 sth.2 'Z' sth.2r @elem(run_src[_]) sta
+            inc.2
+        }
+        pop.2
+        @addr(run_src) 0x0060u16 @addr(enc_buf) call encode
+        dup.2 0x0006u16 lth.2 call test_result
+        sth.2 @addr(enc_buf) sth.2r @addr(dec_buf) call decode 0x0060u16 call expect16
+        @addr(run_src) @addr(dec_buf) 0x0060u16 call same_bytes 0x01u8 call expect8
+
+        // 4. Empty input
+        @addr(sample) 0x0000u16 @addr(enc_buf) call encode 0x0000u16 call expect16
+        @addr(enc_buf) 0x0000u16 @addr(dec_buf) call decode 0x0000u16 call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

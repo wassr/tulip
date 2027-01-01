@@ -3,7 +3,7 @@
 // Assemble and run:
 //   tulip asm examples/fizzbuzz.tul -i stdlib -o fizzbuzz.rom && uxn2 fizzbuzz.rom
 
-import "varvara.tul" as v
+import "varvara/sys.tul" as v
 
 const LIMIT: u8 = 15
 

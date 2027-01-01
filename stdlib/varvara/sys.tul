@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Standard Varvara device definitions for the Uxn virtual machine.
+// Standard Varvara device definitions and system helpers.
 
 pub device System @ 0x00 {
     vector: u16,
@@ -136,6 +136,24 @@ pub device Datetime @ 0xC0 {
     isdst: u8,
 }
 
+// Terminate execution cleanly with exit code 0.
 pub inline proc halt(->) {
     0x80u8 @out(System.state)
+}
+
+// Terminate execution with a 7-bit exit code (0..127).
+pub inline proc exit(code: u8 ->) {
+    0x80u8 ora @out(System.state)
+}
+
+// Set the four-color Varvara RGB palette (each word packs 4-bit channels).
+pub inline proc set_palette[const r: u16, const g: u16, const b: u16](->) {
+    r @out(System.r)
+    g @out(System.g)
+    b @out(System.b)
+}
+
+// Trigger the Varvara debug state printer.
+pub inline proc debug_dump(->) {
+    0x01u8 @out(System.debug)
 }

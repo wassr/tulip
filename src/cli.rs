@@ -36,7 +36,7 @@ pub enum Command {
     #[command(alias = "c")]
     Check(CheckArgs),
 
-    /// Format Tulip source files (planned).
+    /// Format Tulip source files.
     #[command(aliases = ["f", "format"])]
     Fmt(FmtArgs),
 }

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Bump/reset arena allocator for fixed RAM regions (e.g. starting at @end(bss)).
+// Zero dynamic metadata overhead; all allocations stay within [base, limit).
+
+pub struct Arena {
+    cursor: u16,
+    base: u16,
+    limit: u16,
+}
+
+// Initialize an arena covering [base, base + size).
+// Note: callers should ensure base + size <= 0x10000 (or stay below pinned bss).
+pub proc init(arena: u16, base: u16, size: u16 ->) {
+    zp {
+        ap: u16
+    }
+    rot.2 @store(ap)
+    ovr.2 @load(ap) (@offsetof(Arena, base)) add.2 sta.2
+    ovr.2 @load(ap) (@offsetof(Arena, cursor)) add.2 sta.2
+    add.2 @load(ap) (@offsetof(Arena, limit)) add.2 sta.2
+}
+
+// Allocate size bytes from arena.
+// Returns (ptr, 1) on success or (0x0000, 0) if insufficient space remains.
+pub proc alloc(arena: u16, size: u16 -> ptr: u16, ok: u8) {
+    zp {
+        ap: u16
+        cur: u16
+        lim: u16
+        sz: u16
+    }
+    @store(sz)
+    @store(ap)
+    @load(ap) (@offsetof(Arena, cursor)) add.2 lda.2 @store(cur)
+    @load(ap) (@offsetof(Arena, limit)) add.2 lda.2 @store(lim)
+
+    // Check size <= limit - cursor (avoids u16 wraparound on cursor + size).
+    @load(lim) @load(cur) sub.2 @load(sz) lth.2 if {
+        0x0000u16 0x00u8
+        return
+    }
+    @load(cur) @load(sz) add.2
+    @load(ap) (@offsetof(Arena, cursor)) add.2 sta.2
+    @load(cur) 0x01u8
+}
+
+// Allocate size bytes aligned up to a positive power-of-two boundary `align`.
+// Returns (ptr, 1) on success or (0x0000, 0) if insufficient space remains.
+pub proc alloc_aligned(arena: u16, size: u16, align: u16 -> ptr: u16, ok: u8) {
+    zp {
+        ap: u16
+        cur: u16
+        lim: u16
+        aligned: u16
+        mask: u16
+    }
+    0x0001u16 sub.2 @store(mask)
+    swp.2 @store(ap)
+    // Stack now holds: ( size )
+    @load(ap) (@offsetof(Arena, cursor)) add.2 lda.2 @store(cur)
+    @load(ap) (@offsetof(Arena, limit)) add.2 lda.2 @store(lim)
+
+    // Align cursor up: (cur + mask) & ~mask. Guard against u16 overflow.
+    @load(mask) 0xFFFFu16 @load(cur) sub.2 gth.2 if {
+        pop.2 0x0000u16 0x00u8
+        return
+    }
+    @load(cur) @load(mask) add.2
+    @load(mask) 0xFFFFu16 eor.2 and.2
+    @store(aligned)
+
+    // Check aligned <= limit and size <= limit - aligned.
+    @load(aligned) @load(cur) lth.2
+    @load(aligned) @load(lim) gth.2 ora if {
+        pop.2 0x0000u16 0x00u8
+        return
+    }
+    dup.2 @load(lim) @load(aligned) sub.2 gth.2 if {
+        pop.2 0x0000u16 0x00u8
+        return
+    }
+    @load(aligned) add.2
+    @load(ap) (@offsetof(Arena, cursor)) add.2 sta.2
+    @load(aligned) 0x01u8
+}
+
+// Save the current allocation watermark.
+pub inline proc mark(arena: u16 -> saved: u16) {
+    lda.2
+}
+
+// Restore cursor to a previously saved watermark.
+pub inline proc rewind(arena: u16, saved: u16 ->) {
+    swp.2 sta.2
+}
+
+// Reset the arena back to its initial base address.
+pub proc clear(arena: u16 ->) {
+    dup.2 (@offsetof(Arena, base)) add.2 lda.2
+    swp.2 (@offsetof(Arena, cursor)) add.2 sta.2
+}
+
+// Return remaining free bytes in the arena.
+pub proc remaining(arena: u16 -> bytes: u16) {
+    dup.2 (@offsetof(Arena, limit)) add.2 lda.2
+    swp.2 (@offsetof(Arena, cursor)) add.2 lda.2
+    sub.2
+}
+
+when TEST_STDLIB_ARENA {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        a: Arena
+        @align(4)
+        pool: [u8; 64]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    vector reset {
+        @addr(a) @addr(pool) @sizeof(pool) call init
+        @addr(a) call remaining 0x0040u16 call expect16
+
+        // Basic alloc
+        @addr(a) 0x0003u16 call alloc
+        0x01u8 call expect8
+        @addr(pool) call expect16
+        @addr(a) call remaining 0x003Du16 call expect16
+
+        // Save mark, aligned alloc (skipping 1 byte to reach offset 4)
+        @addr(a) call mark sth.2
+        @addr(a) 0x0008u16 0x0004u16 call alloc_aligned
+        0x01u8 call expect8
+        (@addr(pool) + 4u16) call expect16
+        @addr(a) call remaining 0x0034u16 call expect16
+
+        // Rewind to mark restores remaining to 61
+        @addr(a) sth.2r call rewind
+        @addr(a) call remaining 0x003Du16 call expect16
+
+        // Exact fit succeeds; 1 byte over fails without moving cursor
+        @addr(a) 0x003Du16 call alloc
+        0x01u8 call expect8
+        pop.2
+        @addr(a) call remaining 0x0000u16 call expect16
+        @addr(a) 0x0001u16 call alloc
+        0x00u8 call expect8
+        0x0000u16 call expect16
+
+        // Reset restores full pool
+        @addr(a) call clear
+        @addr(a) call remaining 0x0040u16 call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

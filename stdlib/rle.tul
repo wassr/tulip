@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// PackBits-style byte RLE codec (supports arbitrary binary data).
+//
+// Control byte n:
+//   0x00..=0x7F  copy the next (n + 1) literal bytes (1..=128)
+//   0x80..=0xFF  repeat the next single byte (257 - n) times (2..=129)
+
+// Decode src_len compressed bytes from src into dst. Returns bytes written.
+pub proc decode(src: u16, src_len: u16, dst: u16 -> out_len: u16) {
+    zp {
+        s_ptr: u16
+        s_end: u16
+        d_start: u16
+        d_ptr: u16
+        count: u16
+        val: u8
+    }
+    dup.2 @store(d_start) @store(d_ptr)
+    ovr.2 add.2 @store(s_end)
+    @store(s_ptr)
+
+    loop {
+        @load(s_ptr) @load(s_end) lth.2 unless { break }
+        @load(s_ptr) lda
+        @load(s_ptr) inc.2 @store(s_ptr)
+
+        dup 0x80u8 and if {
+            // Run: repeat next byte (257 - n) times
+            0x00u8 swp 0x0101u16 swp.2 sub.2 @store(count)
+            @load(s_ptr) lda @store(val)
+            @load(s_ptr) inc.2 @store(s_ptr)
+            loop {
+                @load(count) ora unless { break }
+                @load(val) @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+                @load(count) 0x0001u16 sub.2 @store(count)
+            }
+        } else {
+            // Literals: copy (n + 1) bytes
+            0x00u8 swp inc.2 @store(count)
+            loop {
+                @load(count) ora unless { break }
+                @load(s_ptr) lda @load(d_ptr) sta
+                @load(s_ptr) inc.2 @store(s_ptr)
+                @load(d_ptr) inc.2 @store(d_ptr)
+                @load(count) 0x0001u16 sub.2 @store(count)
+            }
+        }
+    }
+
+    @load(d_ptr) @load(d_start) sub.2
+}
+
+// Encode src_len bytes from src into dst. Returns compressed bytes written.
+pub proc encode(src: u16, src_len: u16, dst: u16 -> out_len: u16) {
+    zp {
+        s_ptr: u16
+        s_end: u16
+        d_start: u16
+        d_ptr: u16
+        lit_start: u16
+        lit_len: u16
+        run_len: u16
+        run_val: u8
+    }
+    dup.2 @store(d_start) @store(d_ptr)
+    ovr.2 add.2 @store(s_end)
+    dup.2 @store(s_ptr) @store(lit_start)
+    0x0000u16 @store(lit_len)
+
+    loop {
+        @load(s_ptr) @load(s_end) lth.2 unless { break }
+        @load(s_ptr) lda @store(run_val)
+
+        // Count consecutive identical bytes starting at s_ptr (capped at 129).
+        0x0001u16 @store(run_len)
+        loop {
+            @load(run_len) 0x0081u16 lth.2 unless { break }
+            @load(s_ptr) @load(run_len) add.2 @load(s_end) lth.2 unless { break }
+            @load(s_ptr) @load(run_len) add.2 lda @load(run_val) neq if { break }
+            @load(run_len) inc.2 @store(run_len)
+        }
+
+        // Emit run when length >= 3 (or >= 2 with no pending literals).
+        @load(run_len) 0x0002u16 gth.2
+        @load(run_len) 0x0002u16 equ.2 @load(lit_len) 0x0000u16 equ.2 and
+        ora if {
+            // Flush pending literals first.
+            loop {
+                @load(lit_len) ora unless { break }
+                @load(lit_len) dup.2 0x0080u16 gth.2 if { pop.2 0x0080u16 }
+                sth.2
+                sth.2kr nip 0x01u8 sub @load(d_ptr) sta
+                @load(d_ptr) inc.2 @store(d_ptr)
+                loop {
+                    sth.2kr ora unless { break }
+                    @load(lit_start) lda @load(d_ptr) sta
+                    @load(lit_start) inc.2 @store(lit_start)
+                    @load(d_ptr) inc.2 @store(d_ptr)
+                    @load(lit_len) 0x0001u16 sub.2 @store(lit_len)
+                    sth.2r 0x0001u16 sub.2 sth.2
+                }
+                pop.2r
+            }
+            // Control byte = 257 - run_len = (0x0101 - run_len) as u8.
+            0x0101u16 @load(run_len) sub.2 nip @load(d_ptr) sta
+            @load(d_ptr) inc.2 @store(d_ptr)
+            @load(run_val) @load(d_ptr) sta
+            @load(d_ptr) inc.2 @store(d_ptr)
+            @load(s_ptr) @load(run_len) add.2 @store(s_ptr)
+            @load(s_ptr) @store(lit_start)
+        } else {
+            @load(s_ptr) inc.2 @store(s_ptr)
+            @load(lit_len) inc.2 @store(lit_len)
+        }
+    }
+
+    // Flush trailing literals.
+    loop {
+        @load(lit_len) ora unless { break }
+        @load(lit_len) dup.2 0x0080u16 gth.2 if { pop.2 0x0080u16 }
+        sth.2
+        sth.2kr nip 0x01u8 sub @load(d_ptr) sta
+        @load(d_ptr) inc.2 @store(d_ptr)
+        loop {
+            sth.2kr ora unless { break }
+            @load(lit_start) lda @load(d_ptr) sta
+            @load(lit_start) inc.2 @store(lit_start)
+            @load(d_ptr) inc.2 @store(d_ptr)
+            @load(lit_len) 0x0001u16 sub.2 @store(lit_len)
+            sth.2r 0x0001u16 sub.2 sth.2
+        }
+        pop.2r
+    }
+
+    @load(d_ptr) @load(d_start) sub.2
+}
+
+when TEST_STDLIB_RLE {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        enc_buf: [u8; 256]
+        dec_buf: [u8; 256]
+        big_run: [u8; 150]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        sample: [u8; _] = "AAAAABBCDEEEEEEFG"
+        no_runs: [u8; _] = "abcdefg"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    proc same_bytes(a: u16, b: u16, len: u16 -> flag: u8) {
+        zp {
+            pa: u16
+            pb: u16
+            left: u16
+        }
+        @store(left) @store(pb) @store(pa)
+        loop {
+            @load(left) ora unless { 0x01u8 return }
+            @load(pa) lda @load(pb) lda neq if { 0x00u8 return }
+            @load(pa) inc.2 @store(pa)
+            @load(pb) inc.2 @store(pb)
+            @load(left) 0x0001u16 sub.2 @store(left)
+        }
+    }
+
+    vector reset {
+        // Mixed runs and literals
+        @addr(sample) @sizeof(sample) @addr(enc_buf) call encode
+        dup.2 @sizeof(sample) lth.2 call test_result
+        sth.2 @addr(enc_buf) sth.2r @addr(dec_buf) call decode @sizeof(sample) call expect16
+        @addr(sample) @addr(dec_buf) @sizeof(sample) call same_bytes call test_result
+
+        // No runs (pure literal block)
+        @addr(no_runs) @sizeof(no_runs) @addr(enc_buf) call encode
+        sth.2 @addr(enc_buf) sth.2r @addr(dec_buf) call decode @sizeof(no_runs) call expect16
+        @addr(no_runs) @addr(dec_buf) @sizeof(no_runs) call same_bytes call test_result
+
+        // 150-byte run (splits across 129-byte max run + 21-byte run)
+        0x0000u16
+        loop {
+            dup.2 0x0096u16 lth.2 unless { break }
+            dup.2 sth.2 0x7Au8 sth.2r @elem(big_run[_]) sta
+            inc.2
+        }
+        pop.2
+        @addr(big_run) 0x0096u16 @addr(enc_buf) call encode
+        0x0004u16 call expect16
+        @addr(enc_buf) 0x0004u16 @addr(dec_buf) call decode 0x0096u16 call expect16
+        @addr(big_run) @addr(dec_buf) 0x0096u16 call same_bytes call test_result
+
+        // Empty input
+        @addr(sample) 0x0000u16 @addr(enc_buf) call encode 0x0000u16 call expect16
+        @addr(enc_buf) 0x0000u16 @addr(dec_buf) call decode 0x0000u16 call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

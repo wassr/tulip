@@ -19,39 +19,33 @@ compiled ROMs, install `uxn2` on your `PATH`.
 See `examples/hello.tul`:
 
 ```tulip
-import "varvara.tul" as v
+import "varvara/sys.tul" as sys
+import "varvara/console.tul" as con
 
 rom {
     greeting: [u8; _] = "Hello, world!\n\0"
 }
 
-proc print_zstr(addr: u16 -> ) {
-    loop {
-        dup.2 lda
-        0x00u8 equ if { break }
-        dup.2 lda @out(v::Console.write)
-        inc.2
-    }
-    pop.2
-}
-
 vector reset {
-    @addr(greeting) call print_zstr
-    call v::halt
+    @addr(greeting) call con::write_zstr
+    call sys::halt
 }
 ```
 
 Key points:
 
-- `import "varvara.tul" as v` brings in the Varvara device definitions from
-  `stdlib/varvara.tul`. Pass `-i stdlib` so the assembler finds it.
+- `import "varvara/sys.tul" as sys` and `import "varvara/console.tul" as con`
+  bring in the Varvara device definitions and console helpers from
+  `stdlib/varvara/`. Pass `-i stdlib` so the assembler finds them.
+- Pure Uxn modules (`math`, `memory`, `string`, `numfmt`, `ulz`, `rle`, `arena`,
+  `random`, `hash2d`, `int32`, `fix88`, `trig8`) live directly in `stdlib/`.
 - String literals are not implicitly NUL-terminated; add `\0` explicitly when
   a routine expects a terminator.
 - `[u8; _]` infers the array length from the initializer.
 - In code blocks, numeric literals require `u8` or `u16` suffixes (`0x00u8`).
 - `vector reset` is placed at `0x0100` and automatically appends `brk`.
 - Procedures automatically append `jmp.2r`.
-- Writing `0x80` to `System.state` exits cleanly (wrapped in `v::halt`).
+- Writing `0x80` to `System.state` exits cleanly (wrapped in `sys::halt`).
 
 Assemble and run:
 
@@ -202,9 +196,13 @@ Run with `--explain-perm` to inspect the exact synthesized opcodes.
 ## 6. Graphics with Varvara Screen
 
 See `examples/screen_sprite.tul`. Tulip provides `@icn` for 8x8 1bpp sprites
-(8 bytes) and `@chr` for 8x8 2bpp tiles (16 bytes):
+(8 bytes) and `@chr` for 8x8 2bpp tiles (16 bytes), and `stdlib/varvara/screen.tul`
+provides flag enums and drawing helpers:
 
 ```tulip
+import "varvara/sys.tul" as sys
+import "varvara/screen.tul" as scr
+
 rom {
     smile: [u8; _] = @icn(
         "..####..",
@@ -216,6 +214,11 @@ rom {
         ".#....#.",
         "..####..",
     )
+}
+
+vector reset {
+    call sys::set_palette[0x0F08u16, 0x0F04u16, 0x0F02u16]
+    0x0040u16 0x0040u16 @addr(smile) scr::Sprite.Color1 call scr::draw_sprite
 }
 ```
 

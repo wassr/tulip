@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Number formatting and parsing (decimal, hexadecimal, binary).
+// Formatters write ASCII digits into caller-supplied buffers without a trailing NUL
+// and return the number of bytes written.
+// Parsers read from a NUL-terminated or delimited byte stream and return
+// (value, end_ptr, ok). ok is 1 on success or 0 if no valid digit or overflow occurred.
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+// Convert nibble (0..15) to lowercase ASCII hex digit.
+inline proc hex_digit(nib: u8 -> ch: u8) {
+    0x0Fu8 and dup 0x0Au8 lth if {
+        '0' add
+    } else {
+        ('a' - 10) add
+    }
+}
+
+// Parse ASCII hex digit into (val, 1) or (0, 0).
+proc parse_hex_digit(ch: u8 -> val: u8, ok: u8) {
+    dup '0' lth unless {
+        dup('9' + 1) lth if {
+            '0' sub 0x01u8
+            return
+        }
+    }
+    dup 'a' lth unless {
+        dup('f' + 1) lth if {
+            ('a' - 10) sub 0x01u8
+            return
+        }
+    }
+    dup 'A' lth unless {
+        dup('F' + 1) lth if {
+            ('A' - 10) sub 0x01u8
+            return
+        }
+    }
+    pop 0x00u8 0x00u8
+}
+
+// Reverse bytes in place in [start, end) using end as exclusive bound.
+proc rev_bytes(start: u16, end: u16 ->) {
+    zp {
+        lo: u16
+        hi: u16
+        tmp: u8
+    }
+    @store(hi) @store(lo)
+    loop {
+        @load(hi) @load(lo) inc.2 gth.2 unless { break }
+        @load(hi) 0x0001u16 sub.2 @store(hi)
+        @load(lo) lda @store(tmp)
+        @load(hi) lda @load(lo) sta
+        @load(tmp) @load(hi) sta
+        @load(lo) inc.2 @store(lo)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+// Write 2 lowercase hex digits for val at buf. Returns 2.
+pub proc fmt_u8_hex(val: u8, buf: u16 -> len: u16) {
+    sth.2
+    dup @sft(0, 4) sft call hex_digit sth.2kr sta
+    call hex_digit sth.2r inc.2 sta
+    0x0002u16
+}
+
+// Write 4 lowercase hex digits for val at buf. Returns 4.
+pub proc fmt_u16_hex(val: u16, buf: u16 -> len: u16) {
+    sth.2
+    swp sth.2kr call fmt_u8_hex pop.2
+    sth.2r inc.2 inc.2 call fmt_u8_hex pop.2
+    0x0004u16
+}
+
+// Write 8 binary digits ('0'/'1') for val at buf. Returns 8.
+pub proc fmt_u8_bin(val: u8, buf: u16 -> len: u16) {
+    sth.2
+    0x08u8
+    loop {
+        sth
+        dup @sft(0, 7) sft '0' add
+        sth.r swp sth.2kr sta inc.2r sth
+        @sft(1, 0) sft
+        sth.r 0x01u8 sub dup if { continue }
+        break
+    }
+    pop pop pop.2r
+    0x0008u16
+}
+
+// Format unsigned u8 as minimal decimal ASCII into buf (max 3 bytes).
+pub proc fmt_u8_dec(val: u8, buf: u16 -> len: u16) {
+    sth.2 0x00u8 swp sth.2r tail fmt_u16_dec
+}
+
+// Format unsigned u16 as minimal decimal ASCII into buf (max 5 bytes).
+pub proc fmt_u16_dec(val: u16, buf: u16 -> len: u16) {
+    zp {
+        cur: u16
+        start: u16
+    }
+    dup.2 @store(start) @store(cur)
+    dup.2 ora unless {
+        pop.2 '0' @load(cur) sta
+        0x0001u16
+        return
+    }
+    loop {
+        dup.2 ora unless { break }
+        0x000Au16 div.2k dup.2 sth.2 mul.2 sub.2
+        nip '0' add @load(cur) sta
+        @load(cur) inc.2 @store(cur)
+        sth.2r
+    }
+    pop.2
+    @load(start) @load(cur) call rev_bytes
+    @load(cur) @load(start) sub.2
+}
+
+// ---------------------------------------------------------------------------
+// Parsing
+// ---------------------------------------------------------------------------
+
+// Parse unsigned decimal u16 from s until first non-digit.
+// Returns (value, end_ptr, ok). Fails (ok == 0) on no digits or overflow > 65535.
+pub proc parse_u16_dec(s: u16 -> val: u16, end: u16, ok: u8) {
+    zp {
+        acc: u16
+        saw: u8
+    }
+    0x0000u16 @store(acc)
+    0x00u8 @store(saw)
+    loop {
+        lda.k
+        dup '0' lth if { pop break }
+        dup('9' + 1) lth unless { pop break }
+        '0' sub
+        @load(acc) 6553u16 gth.2 if {
+            pop 0x0000u16 swp.2 0x00u8
+            return
+        }
+        @load(acc) 6553u16 equ.2 if {
+            dup 5u8 gth if {
+                pop 0x0000u16 swp.2 0x00u8
+                return
+            }
+        }
+        @load(acc) 0x000Au16 mul.2 rot 0x00u8 swp add.2 @store(acc)
+        0x01u8 @store(saw)
+        inc.2
+    }
+    @load(acc) swp.2 @load(saw)
+}
+
+// Parse unsigned hexadecimal u16 from s until first non-hex digit.
+// Returns (value, end_ptr, ok). Fails on no digits or overflow (> 4 significant hex digits).
+pub proc parse_u16_hex(s: u16 -> val: u16, end: u16, ok: u8) {
+    zp {
+        acc: u16
+        saw: u8
+    }
+    0x0000u16 @store(acc)
+    0x00u8 @store(saw)
+    loop {
+        lda.k call parse_hex_digit unless {
+            pop
+            break
+        }
+        @load(acc) 0x0FFFu16 gth.2 if {
+            pop 0x0000u16 swp.2 0x00u8
+            return
+        }
+        @load(acc) @sft(4, 0) sft.2 rot 0x00u8 swp add.2 @store(acc)
+        0x01u8 @store(saw)
+        inc.2
+    }
+    @load(acc) swp.2 @load(saw)
+}
+
+when TEST_STDLIB_NUMFMT {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        buf: [u8; 16]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        s_zero: [u8; _] = "0\0"
+        s_max: [u8; _] = "65535\0"
+        s_ovf: [u8; _] = "65536\0"
+        s_hex: [u8; _] = "1a2F!\0"
+        s_hex_ovf: [u8; _] = "10000\0"
+        s_bad: [u8; _] = "xyz\0"
+        exp_hex16: [u8; 4] = "cafe"
+        exp_bin: [u8; 8] = "10100101"
+        exp_dec: [u8; 5] = "65535"
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    proc buf_eq(expected: u16, len: u16 -> flag: u8) {
+        zp {
+            ep: u16
+            bp: u16
+            left: u16
+        }
+        @store(left) @store(ep)
+        @addr(buf) @store(bp)
+        loop {
+            @load(left) ora unless { 0x01u8 return }
+            @load(ep) lda @load(bp) lda neq if { 0x00u8 return }
+            @load(ep) inc.2 @store(ep)
+            @load(bp) inc.2 @store(bp)
+            @load(left) 0x0001u16 sub.2 @store(left)
+        }
+    }
+
+    vector reset {
+        // fmt_u8_hex / fmt_u16_hex
+        0xCAFEu16 @addr(buf) call fmt_u16_hex 0x0004u16 call expect16
+        @addr(exp_hex16) 0x0004u16 call buf_eq 0x01u8 call expect8
+
+        // fmt_u8_bin
+        0xA5u8 @addr(buf) call fmt_u8_bin 0x0008u16 call expect16
+        @addr(exp_bin) 0x0008u16 call buf_eq 0x01u8 call expect8
+
+        // fmt_u8_dec / fmt_u16_dec
+        0x00u8 @addr(buf) call fmt_u8_dec 0x0001u16 call expect16
+        @load(buf[0]) '0' call expect8
+        0xFFFFu16 @addr(buf) call fmt_u16_dec 0x0005u16 call expect16
+        @addr(exp_dec) 0x0005u16 call buf_eq 0x01u8 call expect8
+
+        // parse_u16_dec
+        @addr(s_zero) call parse_u16_dec
+        0x01u8 call expect8
+        (@addr(s_zero) + 1u16) call expect16
+        0x0000u16 call expect16
+
+        @addr(s_max) call parse_u16_dec
+        0x01u8 call expect8
+        (@addr(s_max) + 5u16) call expect16
+        0xFFFFu16 call expect16
+
+        @addr(s_ovf) call parse_u16_dec
+        0x00u8 call expect8
+        pop.2 pop.2
+
+        @addr(s_bad) call parse_u16_dec
+        0x00u8 call expect8
+        pop.2 pop.2
+
+        // parse_u16_hex
+        @addr(s_hex) call parse_u16_hex
+        0x01u8 call expect8
+        (@addr(s_hex) + 4u16) call expect16
+        0x1A2Fu16 call expect16
+
+        @addr(s_hex_ovf) call parse_u16_hex
+        0x00u8 call expect8
+        pop.2 pop.2
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

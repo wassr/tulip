@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers for the Varvara File0 device.
+
+import "sys.tul" as sys
+
+// Read up to len bytes from path into dst. Returns number of bytes read.
+pub proc read(path: u16, dst: u16, len: u16 -> read_len: u16) {
+    sth.2 sth.2
+    @out(sys::File0.name)
+    sth.2r sth.2r
+    @out(sys::File0.length)
+    @out(sys::File0.read)
+    @in(sys::File0.success)
+}
+
+// Overwrite path with len bytes from src. Returns number of bytes written.
+pub proc write(path: u16, src: u16, len: u16 -> written: u16) {
+    0x00u8 @out(sys::File0.append)
+    sth.2 sth.2
+    @out(sys::File0.name)
+    sth.2r sth.2r
+    @out(sys::File0.length)
+    @out(sys::File0.write)
+    @in(sys::File0.success)
+}
+
+// Append len bytes from src to path. Returns number of bytes written.
+pub proc append(path: u16, src: u16, len: u16 -> written: u16) {
+    0x01u8 @out(sys::File0.append)
+    sth.2 sth.2
+    @out(sys::File0.name)
+    sth.2r sth.2r
+    @out(sys::File0.length)
+    @out(sys::File0.write)
+    @in(sys::File0.success)
+}
+
+// Query file metadata into dst (buffer of length len). Returns success status.
+pub proc stat(path: u16, dst: u16, len: u16 -> ok: u16) {
+    sth.2 sth.2
+    @out(sys::File0.name)
+    sth.2r sth.2r
+    @out(sys::File0.length)
+    @out(sys::File0.stat)
+    @in(sys::File0.success)
+}
+
+// Delete the file at path. Returns success status.
+pub proc delete(path: u16 -> ok: u16) {
+    @out(sys::File0.name)
+    0x01u8 @out(sys::File0.delete)
+    @in(sys::File0.success)
+}

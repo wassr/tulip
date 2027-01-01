@@ -1,6 +1,6 @@
 # Tulip Language Specification
 
-Version 1.0 (draft)
+Version 1.0
 
 Tulip (`.tul`) is a structured assembly language for the Uxn virtual machine.
 It maps directly to Uxn bytecode with no hidden runtime, register allocator, or

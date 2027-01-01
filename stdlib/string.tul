@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// String utilities for NUL-terminated (zstr) and length-prefixed (pstr/pstr.2) strings.
+
+import "memory.tul" as mem
+
+// ---------------------------------------------------------------------------
+// NUL-terminated strings (zstr)
+// ---------------------------------------------------------------------------
+
+// Return byte length of NUL-terminated string at addr (excluding trailing 0x00).
+pub proc zlen(addr: u16 -> len: u16) {
+    dup.2
+    loop {
+        lda.k unless { break }
+        inc.2
+    }
+    swp.2 sub.2
+}
+
+// Return 1 if NUL-terminated strings a and b have identical bytes, else 0.
+pub proc zeq(a: u16, b: u16 -> flag: u8) {
+    sth.2
+    loop {
+        lda.k sth.2kr lda
+        neq.k if {
+            pop.2 pop.2 pop.2r 0x00u8
+            return
+        }
+        pop unless {
+            pop.2 pop.2r 0x01u8
+            return
+        }
+        inc.2 inc.2r
+    }
+}
+
+// Return 1 if NUL-terminated strings a and b differ, else 0.
+pub proc zneq(a: u16, b: u16 -> flag: u8) {
+    call zeq 0x00u8 equ
+}
+
+// Unsigned lexicographical compare of zstrs a and b.
+// Returns 0xFF (-1) if a < b, 0x00 if a == b, 0x01 if a > b.
+pub proc zcmp(a: u16, b: u16 -> ord: u8) {
+    sth.2
+    loop {
+        lda.k sth.2kr lda
+        lth.k if {
+            pop.2 pop.2 pop.2r 0xFFu8
+            return
+        }
+        gth.k if {
+            pop.2 pop.2 pop.2r 0x01u8
+            return
+        }
+        pop unless {
+            pop.2 pop.2r 0x00u8
+            return
+        }
+        inc.2 inc.2r
+    }
+}
+
+// Copy NUL-terminated string from src to dst (including trailing 0x00).
+// Returns bytes copied excluding the trailing NUL byte.
+pub proc zcopy(src: u16, dst: u16 -> len: u16) {
+    dup.2 sth.2 sth.2
+    loop {
+        lda.k dup sth.2kr sta
+        unless { break }
+        inc.2 inc.2r
+    }
+    pop.2 sth.2r sth.2r sub.2
+}
+
+// Find the first occurrence of non-NUL byte c in zstr at addr.
+// Returns (ptr, 1) if found or (0x0000, 0) otherwise.
+pub proc zfind(addr: u16, c: u8 -> ptr: u16, found: u8) {
+    sth
+    loop {
+        lda.k dup unless {
+            pop pop.2 pop.r 0x0000u16 0x00u8
+            return
+        }
+        sth.kr equ if {
+            pop.r 0x01u8
+            return
+        }
+        inc.2
+    }
+}
+
+// Return 1 if zstr s begins with all bytes of zstr prefix, else 0.
+pub proc zstarts_with(s: u16, prefix: u16 -> flag: u8) {
+    sth.2
+    loop {
+        sth.2kr lda dup unless {
+            pop pop.2 pop.2r 0x01u8
+            return
+        }
+        sth dup.2 lda sth.r neq if {
+            pop.2 pop.2r 0x00u8
+            return
+        }
+        inc.2 inc.2r
+    }
+}
+
+// Advance past leading ASCII whitespace (' ', '\t', '\r', '\n').
+pub proc ztrim_left(s: u16 -> out: u16) {
+    loop {
+        lda.k
+        dup 0x20u8 equ
+        ovr 0x09u8 equ ora
+        ovr 0x0Du8 equ ora
+        swp 0x0Au8 equ ora
+        unless { return }
+        inc.2
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Length-prefixed strings (@pstr = 1-byte length, @pstr.2 = 2-byte length)
+// ---------------------------------------------------------------------------
+
+// Return length of a 1-byte length-prefixed string.
+pub inline proc plen(p: u16 -> len: u8) {
+    lda
+}
+
+// Return (data_ptr, len) for a 1-byte length-prefixed string.
+pub proc pbytes(p: u16 -> data: u16, len: u16) {
+    lda.k 0x00u8 swp swp.2 inc.2 swp.2
+}
+
+// Return 1 if two 1-byte length-prefixed strings are equal, else 0.
+pub proc peq(a: u16, b: u16 -> flag: u8) {
+    lda.k sth ovr.2 lda sth.r neq if {
+        pop.2 pop.2 0x00u8
+        return
+    }
+    lda.k 0x00u8 swp sth.2
+    inc.2 swp.2 inc.2 sth.2r
+    tail mem::eq
+}
+
+// Return length of a 2-byte big-endian length-prefixed string.
+pub inline proc p2len(p: u16 -> len: u16) {
+    lda.2
+}
+
+// Return (data_ptr, len) for a 2-byte big-endian length-prefixed string.
+pub proc p2bytes(p: u16 -> data: u16, len: u16) {
+    lda.2k swp.2 inc.2 inc.2 swp.2
+}
+
+when TEST_STDLIB_STRING {
+    zp {
+        failed: u8
+    }
+
+    bss {
+        copy_buf: [u8; 16]
+    }
+
+    rom {
+        pass_msg: [u8; _] = "OK\n\0"
+        fail_msg: [u8; _] = "FAIL\n\0"
+        empty: [u8; _] = "\0"
+        hello: [u8; _] = "hello\0"
+        hello2: [u8; _] = "hello\0"
+        hellp: [u8; _] = "hellp\0"
+        he: [u8; _] = "he\0"
+        ws: [u8; _] = " \t\r\nhello\0"
+        p_a: [u8; _] = @pstr("tulip")
+        p_b: [u8; _] = @pstr("tulip")
+        p_c: [u8; _] = @pstr("uxn")
+        p_d: [u8; _] = @pstr("tulip!")
+        p2_a: [u8; _] = @pstr.2 ("uxntal")
+    }
+
+    proc test_result(flag: u8 ->) {
+        if {
+            @addr(pass_msg)
+        } else {
+            0x01u8 @store(failed)
+            @addr(fail_msg)
+        }
+        loop {
+            lda.k
+            dup 0x00u8 equ if {
+                pop pop.2
+                return
+            }
+            0x18u8 deo
+            inc.2
+        }
+    }
+
+    inline proc expect8(got: u8, want: u8 ->) {
+        equ call test_result
+    }
+
+    inline proc expect16(got: u16, want: u16 ->) {
+        equ.2 call test_result
+    }
+
+    vector reset {
+        // zlen
+        @addr(empty) call zlen 0x0000u16 call expect16
+        @addr(hello) call zlen 0x0005u16 call expect16
+
+        // zeq / zneq
+        @addr(empty) @addr(empty) call zeq 0x01u8 call expect8
+        @addr(hello) @addr(hello2) call zeq 0x01u8 call expect8
+        @addr(hello) @addr(hellp) call zeq 0x00u8 call expect8
+        @addr(hello) @addr(he) call zeq 0x00u8 call expect8
+        @addr(hello) @addr(hellp) call zneq 0x01u8 call expect8
+
+        // zcmp
+        @addr(hello) @addr(hello2) call zcmp 0x00u8 call expect8
+        @addr(hello) @addr(hellp) call zcmp 0xFFu8 call expect8
+        @addr(hellp) @addr(hello) call zcmp 0x01u8 call expect8
+        @addr(he) @addr(hello) call zcmp 0xFFu8 call expect8
+        @addr(hello) @addr(he) call zcmp 0x01u8 call expect8
+
+        // zcopy
+        @addr(hello) @addr(copy_buf) call zcopy 0x0005u16 call expect16
+        @addr(copy_buf) @addr(hello) call zeq 0x01u8 call expect8
+        @addr(empty) @addr(copy_buf) call zcopy 0x0000u16 call expect16
+        @addr(copy_buf) lda 0x00u8 call expect8
+
+        // zfind
+        @addr(hello) 'l' call zfind
+        0x01u8 call expect8
+        (@addr(hello) + 2u16) call expect16
+        @addr(hello) 'z' call zfind
+        0x00u8 call expect8
+        0x0000u16 call expect16
+
+        // zstarts_with
+        @addr(hello) @addr(he) call zstarts_with 0x01u8 call expect8
+        @addr(hello) @addr(empty) call zstarts_with 0x01u8 call expect8
+        @addr(he) @addr(hello) call zstarts_with 0x00u8 call expect8
+        @addr(hello) @addr(hellp) call zstarts_with 0x00u8 call expect8
+
+        // ztrim_left
+        @addr(ws) call ztrim_left @addr(hello) call zeq 0x01u8 call expect8
+        @addr(empty) call ztrim_left @addr(empty) call expect16
+
+        // pstr / pstr.2
+        @addr(p_a) call plen 0x05u8 call expect8
+        @addr(p_a) call pbytes 0x0005u16 call expect16(@addr(p_a) + 1u16) call expect16
+        @addr(p_a) @addr(p_b) call peq 0x01u8 call expect8
+        @addr(p_a) @addr(p_c) call peq 0x00u8 call expect8
+        @addr(p_a) @addr(p_d) call peq 0x00u8 call expect8
+        @addr(p2_a) call p2len 0x0006u16 call expect16
+        @addr(p2_a) call p2bytes 0x0006u16 call expect16(@addr(p2_a) + 2u16) call expect16
+
+        @load(failed) 0x80u8 ora 0x0Fu8 deo
+    }
+}

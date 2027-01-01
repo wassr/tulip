@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convenience wrappers for the Varvara Console device.
+
+import "sys.tul" as sys
+import "../numfmt.tul" as nf
+
+pub enum InputType: u8 {
+    None = 0,
+    Stdin = 1,
+    Arg = 2,
+    ArgSpacer = 3,
+    ArgEnd = 4,
+}
+
+pub inline proc write_byte(b: u8 ->) {
+    @out(sys::Console.write)
+}
+
+pub inline proc write_err_byte(b: u8 ->) {
+    @out(sys::Console.error)
+}
+
+pub inline proc write_nl(->) {
+    '\n' @out(sys::Console.write)
+}
+
+pub inline proc read_byte(-> b: u8) {
+    @in(sys::Console.read)
+}
+
+pub inline proc input_type(-> t: InputType) {
+    @in(sys::Console.type)
+}
+
+// Write len raw bytes from addr to stdout.
+pub proc write_buf(addr: u16, len: u16 ->) {
+    ovr.2 add.2 swp.2 // ( end cur )
+    loop {
+        equ.2k if { break }
+        lda.k @out(sys::Console.write)
+        inc.2
+    }
+    pop.2 pop.2
+}
+
+// Write a NUL-terminated string to stdout.
+pub proc write_zstr(addr: u16 ->) {
+    loop {
+        lda.k
+        dup unless {
+            pop pop.2
+            return
+        }
+        @out(sys::Console.write)
+        inc.2
+    }
+}
+
+// Write a NUL-terminated string to stderr.
+pub proc write_err_zstr(addr: u16 ->) {
+    loop {
+        lda.k
+        dup unless {
+            pop pop.2
+            return
+        }
+        @out(sys::Console.error)
+        inc.2
+    }
+}
+
+// Write a 1-byte length-prefixed string (@pstr) to stdout.
+pub proc write_pstr(p: u16 ->) {
+    lda.k 0x00u8 swp swp.2 inc.2 swp.2 tail write_buf
+}
+
+// Write a 2-byte big-endian length-prefixed string (@pstr.2) to stdout.
+pub proc write_p2str(p: u16 ->) {
+    lda.2k swp.2 inc.2 inc.2 swp.2 tail write_buf
+}
+
+// Write formatted unsigned numbers to stdout using a small static scratch buffer.
+pub proc write_u8_dec(val: u8 ->) {
+    bss {
+        buf: [u8; 3]
+    }
+    @addr(buf) call nf::fmt_u8_dec
+    @addr(buf) swp.2 tail write_buf
+}
+
+pub proc write_u16_dec(val: u16 ->) {
+    bss {
+        buf: [u8; 5]
+    }
+    @addr(buf) call nf::fmt_u16_dec
+    @addr(buf) swp.2 tail write_buf
+}
+
+pub proc write_u8_hex(val: u8 ->) {
+    bss {
+        buf: [u8; 2]
+    }
+    @addr(buf) call nf::fmt_u8_hex
+    @addr(buf) swp.2 tail write_buf
+}
+
+pub proc write_u16_hex(val: u16 ->) {
+    bss {
+        buf: [u8; 4]
+    }
+    @addr(buf) call nf::fmt_u16_hex
+    @addr(buf) swp.2 tail write_buf
+}
+
+pub proc write_u8_bin(val: u8 ->) {
+    bss {
+        buf: [u8; 8]
+    }
+    @addr(buf) call nf::fmt_u8_bin
+    @addr(buf) swp.2 tail write_buf
+}
+
+when TEST_STDLIB_VARVARA_CONSOLE {
+    rom {
+        msg: [u8; _] = "hi:\0"
+        pmsg: [u8; _] = @pstr("ok ")
+    }
+
+    vector reset {
+        @addr(msg) call write_zstr
+        @addr(pmsg) call write_pstr
+        42u8 call write_u8_dec
+        ' ' call write_byte
+        0xBEEFu16 call write_u16_hex
+        ' ' call write_byte
+        0xA5u8 call write_u8_bin
+        call write_nl
+        call sys::halt
+    }
+}
